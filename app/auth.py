@@ -17,17 +17,33 @@ serializer = URLSafeTimedSerializer(SECRET_KEY)
 
 COOKIE_NAME = "wb_session"
 SESSION_MAX_AGE = 60 * 60 * 24 * 90  # 90일 유지
+ALLOWED_HOSTS = {
+    "wedding-budget.kro.kr",
+    "wedding-budget-yws.vercel.app",
+    "localhost:8000",
+    "127.0.0.1:8000",
+}
+
+
+def resolve_redirect_uri(request: Request) -> str:
+    raw_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip().lower()
+    host_no_port = raw_host.split(":")[0]
+    if raw_host in ALLOWED_HOSTS or host_no_port in ALLOWED_HOSTS:
+        is_local = host_no_port in ("localhost", "127.0.0.1")
+        scheme = "http" if is_local else "https"
+        return f"{scheme}://{raw_host}/auth/callback"
+    return REDIRECT_URI
 
 
 @router.get("/login")
-def google_login(mode: str = "member"):
+def google_login(request: Request, mode: str = "member"):
     """
     mode='host'일 때만 Google Drive 백업 권한(drive.file) 및 offline refresh_token 요청
     """
     scopes = ["openid", "email", "profile"]
     params = {
         "client_id": CLIENT_ID,
-        "redirect_uri": REDIRECT_URI,
+        "redirect_uri": resolve_redirect_uri(request),
         "response_type": "code",
         "scope": " ".join(scopes + (["https://www.googleapis.com/auth/drive.file"] if mode == "host" else [])),
         "state": mode,
@@ -40,7 +56,8 @@ def google_login(mode: str = "member"):
 
 
 @router.get("/callback")
-async def google_callback(code: str, state: str = "member"):
+async def google_callback(request: Request, code: str, state: str = "member"):
+    redirect_uri = resolve_redirect_uri(request)
     async with httpx.AsyncClient() as client:
         token_res = await client.post(
             "https://oauth2.googleapis.com/token",
@@ -48,7 +65,7 @@ async def google_callback(code: str, state: str = "member"):
                 "code": code,
                 "client_id": CLIENT_ID,
                 "client_secret": CLIENT_SECRET,
-                "redirect_uri": REDIRECT_URI,
+                "redirect_uri": redirect_uri,
                 "grant_type": "authorization_code",
             },
         )
@@ -101,7 +118,7 @@ async def google_callback(code: str, state: str = "member"):
         value=session_token,
         max_age=SESSION_MAX_AGE,
         httponly=True,
-        secure=True,      # HTTPS 환경(Vercel) 필수
+        secure=redirect_uri.startswith("https://"),  # HTTPS 환경(Vercel/kro.kr) 필수
         samesite="lax",
     )
     return resp
