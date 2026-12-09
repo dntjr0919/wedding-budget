@@ -1,0 +1,11 @@
+services:
+  wedding-budget:
+    build: .
+    container_name: wedding-budget
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8085:8000"
+    volumes:
+      - ./data:/app/data

@@ -1,0 +1,335 @@
+import asyncio
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Depends, HTTPException, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .database import init_db, get_conn, seed_default_items, utc_now
+from .auth import router as auth_router, get_current_user
+from .gdrive_backup import backup_scheduler_loop, mark_dirty, run_backup_sync
+from .excel_service import generate_budget_excel
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    task = asyncio.create_task(backup_scheduler_loop())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="우리의 결혼 준비 가계부", lifespan=lifespan)
+app.include_router(auth_router)
+
+
+class InviteRequest(BaseModel):
+    email: str
+    role: str  # 'groom' or 'bride'
+
+
+class SettingsUpdate(BaseModel):
+    wedding_date: str
+    groom_label: str
+    bride_label: str
+    target_budget: int
+
+
+class CategoryCreate(BaseModel):
+    name: str
+
+
+class ItemUpdate(BaseModel):
+    schedule: str | None = None
+    name: str | None = None
+    vendor: str | None = None
+    budget: int | None = None
+    deposit: int | None = None
+    interim: int | None = None
+    balance: int | None = None
+    groom_amount: int | None = None
+    bride_amount: int | None = None
+    joint_amount: int | None = None
+    paid_amount: int | None = None
+    payment_method: str | None = None
+    status: str | None = None
+    memo: str | None = None
+    client_updated_at: str  # 낙관적 잠금 충돌 판정용
+
+
+class CommentCreate(BaseModel):
+    content: str
+
+
+def log_activity(cur, user: dict, action: str, target_type: str, target_id: int | None, item_name: str, summary: str):
+    cur.execute(
+        """
+        INSERT INTO activity_logs (actor_role, actor_name, action_type, target_type, target_id, item_name, summary, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (user["role"], user.get("name") or user["email"], action, target_type, target_id, item_name, summary, utc_now()),
+    )
+
+
+@app.get("/api/bootstrap")
+def get_bootstrap(user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    settings = dict(conn.execute("SELECT * FROM settings WHERE id = 1").fetchone())
+    # 민감 토큰 마스킹
+    settings["has_drive_backup"] = bool(settings.pop("host_refresh_token"))
+
+    members = [dict(r) for r in conn.execute("SELECT email, role, is_host, name, picture, last_seen_at FROM members").fetchall()]
+    categories = [dict(r) for r in conn.execute("SELECT * FROM categories ORDER BY sort_order, id").fetchall()]
+    items = [dict(r) for r in conn.execute("SELECT * FROM budget_items ORDER BY sort_order, id").fetchall()]
+
+    # 댓글 개수 집계
+    comment_counts = dict(
+        conn.execute("SELECT item_id, COUNT(*) FROM item_comments GROUP BY item_id").fetchall()
+    )
+
+    # 상대방이 수정/댓글 단 미확인 항목 판정 (빨간 점 표시용)
+    my_last_seen = user["last_seen_at"]
+    unread_logs = conn.execute(
+        """
+        SELECT * FROM activity_logs
+        WHERE actor_role != ? AND created_at > ?
+        ORDER BY id DESC LIMIT 50
+        """,
+        (user["role"], my_last_seen),
+    ).fetchall()
+    unread_item_ids = {r["target_id"] for r in unread_logs if r["target_type"] == "ITEM" and r["target_id"]}
+
+    for it in items:
+        it["total_amount"] = it["deposit"] + it["interim"] + it["balance"]
+        it["remaining_amount"] = it["total_amount"] - it["paid_amount"]
+        it["comment_count"] = comment_counts.get(it["id"], 0)
+        it["has_unread"] = it["id"] in unread_item_ids
+
+    recent_logs = [
+        dict(r)
+        for r in conn.execute("SELECT * FROM activity_logs ORDER BY id DESC LIMIT 40").fetchall()
+    ]
+    conn.close()
+
+    return {
+        "me": user,
+        "settings": settings,
+        "members": members,
+        "categories": categories,
+        "items": items,
+        "unread_count": len(unread_logs),
+        "recent_logs": recent_logs,
+    }
+
+
+@app.post("/api/notifications/read-all")
+def mark_all_read(user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    conn.execute("UPDATE members SET last_seen_at = ? WHERE email = ?", (utc_now(), user["email"]))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/members/invite")
+def invite_member(req: InviteRequest, user: dict = Depends(get_current_user)):
+    if not user["is_host"]:
+        raise HTTPException(status_code=403, detail="호스트만 멤버를 초대할 수 있습니다.")
+    email = req.email.strip().lower()
+    if req.role not in ("groom", "bride"):
+        raise HTTPException(status_code=400, detail="역할은 groom 또는 bride여야 합니다.")
+
+    conn = get_conn()
+    conn.execute(
+        """
+        INSERT INTO members (email, role, is_host, invited_at)
+        VALUES (?, ?, 0, ?)
+        ON CONFLICT(email) DO UPDATE SET role = excluded.role
+        """,
+        (email, req.role, utc_now()),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.put("/api/settings")
+def update_settings(req: SettingsUpdate, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        """
+        UPDATE settings
+        SET wedding_date = ?, groom_label = ?, bride_label = ?, target_budget = ?
+        WHERE id = 1
+        """,
+        (req.wedding_date, req.groom_label, req.bride_label, req.target_budget),
+    )
+    log_activity(cur, user, "UPDATE", "SETTINGS", 1, "기본 설정", "예식일/목표예산 설정을 변경했습니다.")
+    conn.commit()
+    conn.close()
+    mark_dirty()
+    return {"ok": True}
+
+
+@app.post("/api/categories")
+def create_category(req: CategoryCreate, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    cur = conn.cursor()
+    max_order = cur.execute("SELECT COALESCE(MAX(sort_order), -1) FROM categories").fetchone()[0]
+    cur.execute("INSERT INTO categories (name, sort_order) VALUES (?, ?)", (req.name.strip(), max_order + 1))
+    cat_id = cur.lastrowid
+    log_activity(cur, user, "CREATE", "CATEGORY", cat_id, req.name, f"카테고리 [{req.name}] 추가")
+    conn.commit()
+    conn.close()
+    mark_dirty()
+    return {"id": cat_id}
+
+
+@app.post("/api/categories/{category_id}/items")
+def create_item(category_id: int, req: CategoryCreate, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    cur = conn.cursor()
+    now = utc_now()
+    max_order = cur.execute(
+        "SELECT COALESCE(MAX(sort_order), -1) FROM budget_items WHERE category_id = ?", (category_id,)
+    ).fetchone()[0]
+    cur.execute(
+        """
+        INSERT INTO budget_items (category_id, name, sort_order, updated_by, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (category_id, req.name.strip() or "새 항목", max_order + 1, user["role"], now),
+    )
+    item_id = cur.lastrowid
+    log_activity(cur, user, "CREATE", "ITEM", item_id, req.name, f"새 항목 [{req.name}] 추가")
+    conn.commit()
+    conn.close()
+    mark_dirty()
+    return {"id": item_id, "updated_at": now}
+
+
+@app.patch("/api/items/{item_id}")
+def update_item(item_id: int, req: ItemUpdate, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    cur = conn.cursor()
+    row = cur.execute("SELECT * FROM budget_items WHERE id = ?", (item_id,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="항목을 찾을 수 없습니다.")
+
+    current = dict(row)
+    # 낙관적 잠금: 상대방이 먼저 수정했으면 409 Conflict 반환
+    if current["updated_at"] != req.client_updated_at:
+        conn.close()
+        current["total_amount"] = current["deposit"] + current["interim"] + current["balance"]
+        current["remaining_amount"] = current["total_amount"] - current["paid_amount"]
+        raise HTTPException(
+            status_code=409,
+            detail={"message": "상대방이 방금 수정한 항목입니다.", "latest": current},
+        )
+
+    updates = req.model_dump(exclude={"client_updated_at"}, exclude_none=True)
+    changed_fields = []
+    for k, v in updates.items():
+        if current.get(k) != v:
+            changed_fields.append(f"{k}: {current.get(k)} → {v}")
+
+    now = utc_now()
+    updates["updated_by"] = user["role"]
+    updates["updated_at"] = now
+
+    set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
+    cur.execute(f"UPDATE budget_items SET {set_clause} WHERE id = ?", (*updates.values(), item_id))
+
+    if changed_fields:
+        log_activity(
+            cur,
+            user,
+            "UPDATE",
+            "ITEM",
+            item_id,
+            updates.get("name", current["name"]),
+            f"[{updates.get('name', current['name'])}] " + ", ".join(changed_fields[:3]),
+        )
+
+    conn.commit()
+    updated_row = dict(cur.execute("SELECT * FROM budget_items WHERE id = ?", (item_id,)).fetchone())
+    conn.close()
+    mark_dirty()
+
+    updated_row["total_amount"] = updated_row["deposit"] + updated_row["interim"] + updated_row["balance"]
+    updated_row["remaining_amount"] = updated_row["total_amount"] - updated_row["paid_amount"]
+    return updated_row
+
+
+@app.delete("/api/items/{item_id}")
+def delete_item(item_id: int, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    cur = conn.cursor()
+    row = cur.execute("SELECT name FROM budget_items WHERE id = ?", (item_id,)).fetchone()
+    if row:
+        cur.execute("DELETE FROM budget_items WHERE id = ?", (item_id,))
+        log_activity(cur, user, "DELETE", "ITEM", item_id, row["name"], f"항목 [{row['name']}] 삭제")
+        conn.commit()
+        mark_dirty()
+    conn.close()
+    return {"ok": True}
+
+
+@app.get("/api/items/{item_id}/comments")
+def list_comments(item_id: int, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT * FROM item_comments WHERE item_id = ? ORDER BY id ASC", (item_id,)
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/items/{item_id}/comments")
+def add_comment(item_id: int, req: CommentCreate, user: dict = Depends(get_current_user)):
+    content = req.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="댓글 내용을 입력하세요.")
+    conn = get_conn()
+    cur = conn.cursor()
+    item = cur.execute("SELECT name FROM budget_items WHERE id = ?", (item_id,)).fetchone()
+    if not item:
+        conn.close()
+        raise HTTPException(status_code=404, detail="항목이 없습니다.")
+
+    now = utc_now()
+    cur.execute(
+        """
+        INSERT INTO item_comments (item_id, actor_role, actor_name, content, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (item_id, user["role"], user.get("name") or user["email"], content, now),
+    )
+    comment_id = cur.lastrowid
+    log_activity(cur, user, "COMMENT", "ITEM", item_id, item["name"], f"[{item['name']}] 새 댓글: {content[:30]}")
+    conn.commit()
+    conn.close()
+    mark_dirty()
+    return {"id": comment_id, "created_at": now}
+
+
+@app.post("/api/backup/now")
+async def trigger_backup_now(user: dict = Depends(get_current_user)):
+    ok = await asyncio.to_thread(run_backup_sync, False)
+    if not ok:
+        raise HTTPException(status_code=400, detail="호스트 Google Drive가 아직 연결되지 않았습니다.")
+    return {"ok": True}
+
+
+@app.get("/api/export/excel")
+def export_excel(user: dict = Depends(get_current_user)):
+    xlsx_bytes = generate_budget_excel()
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename*=UTF-8''%EA%B2%B0%ED%98%BC%EC%98%88%EC%82%B0%ED%91%9C.xlsx"},
+    )
+
+
+app.mount("/", StaticFiles(directory="static", html=True), name="static")

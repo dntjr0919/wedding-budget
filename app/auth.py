@@ -1,0 +1,131 @@
+import os
+from urllib.parse import urlencode
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from itsdangerous import URLSafeTimedSerializer, BadSignature
+
+from .database import get_conn, utc_now
+
+router = APIRouter(prefix="/auth", tags=["auth"])
+
+CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
+REDIRECT_URI = os.getenv("GOOGLE_REDIRECT_URI", "")
+SECRET_KEY = os.getenv("SESSION_SECRET_KEY", "dev-secret-key")
+serializer = URLSafeTimedSerializer(SECRET_KEY)
+
+COOKIE_NAME = "wb_session"
+SESSION_MAX_AGE = 60 * 60 * 24 * 90  # 90일 유지
+
+
+@router.get("/login")
+def google_login(mode: str = "member"):
+    """
+    mode='host'일 때만 Google Drive 백업 권한(drive.file) 및 offline refresh_token 요청
+    """
+    scopes = ["openid", "email", "profile"]
+    params = {
+        "client_id": CLIENT_ID,
+        "redirect_uri": REDIRECT_URI,
+        "response_type": "code",
+        "scope": " ".join(scopes + (["https://www.googleapis.com/auth/drive.file"] if mode == "host" else [])),
+        "state": mode,
+    }
+    if mode == "host":
+        params["access_type"] = "offline"
+        params["prompt"] = "consent"
+
+    return RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}")
+
+
+@router.get("/callback")
+async def google_callback(code: str, state: str = "member"):
+    async with httpx.AsyncClient() as client:
+        token_res = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": CLIENT_ID,
+                "client_secret": CLIENT_SECRET,
+                "redirect_uri": REDIRECT_URI,
+                "grant_type": "authorization_code",
+            },
+        )
+        if token_res.status_code != 200:
+            raise HTTPException(status_code=400, detail="Google 토큰 교환 실패")
+        tokens = token_res.json()
+
+        userinfo_res = await client.get(
+            "https://www.googleapis.com/oauth2/v3/userinfo",
+            headers={"Authorization": f"Bearer {tokens['access_token']}"},
+        )
+        profile = userinfo_res.json()
+
+    email = profile.get("email", "").strip().lower()
+    name = profile.get("name", email.split("@")[0])
+    picture = profile.get("picture", "")
+
+    conn = get_conn()
+    cur = conn.cursor()
+    member = cur.execute("SELECT * FROM members WHERE email = ?", (email,)).fetchone()
+
+    if not member:
+        conn.close()
+        return RedirectResponse("/?error=not_invited")
+
+    # 호스트가 Drive 권한 포함해 로그인한 경우 refresh_token 저장
+    if member["is_host"] and tokens.get("refresh_token"):
+        cur.execute(
+            "UPDATE settings SET host_refresh_token = ? WHERE id = 1",
+            (tokens["refresh_token"],),
+        )
+    elif member["is_host"] and state != "host":
+        # 호스트인데 아직 refresh_token이 없다면 자동으로 host 스코프 재인증 유도
+        row = cur.execute("SELECT host_refresh_token FROM settings WHERE id = 1").fetchone()
+        if not row["host_refresh_token"]:
+            conn.close()
+            return RedirectResponse("/auth/login?mode=host")
+
+    cur.execute(
+        "UPDATE members SET name = ?, picture = ? WHERE email = ?",
+        (name, picture, email),
+    )
+    conn.commit()
+    conn.close()
+
+    session_token = serializer.dumps({"email": email, "role": member["role"], "is_host": bool(member["is_host"])})
+    resp = RedirectResponse("/")
+    resp.set_cookie(
+        key=COOKIE_NAME,
+        value=session_token,
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        secure=True,      # HTTPS 환경(Vercel) 필수
+        samesite="lax",
+    )
+    return resp
+
+
+@router.post("/logout")
+def logout():
+    resp = RedirectResponse("/")
+    resp.delete_cookie(COOKIE_NAME)
+    return resp
+
+
+def get_current_user(request: Request) -> dict:
+    token = request.cookies.get(COOKIE_NAME)
+    if not token:
+        raise HTTPException(status_code=401, detail="로그인이 필요합니다.")
+    try:
+        data = serializer.loads(token, max_age=SESSION_MAX_AGE)
+    except BadSignature:
+        raise HTTPException(status_code=401, detail="세션이 만료되었습니다.")
+
+    conn = get_conn()
+    member = conn.execute("SELECT * FROM members WHERE email = ?", (data["email"],)).fetchone()
+    conn.close()
+    if not member:
+        raise HTTPException(status_code=403, detail="초대되지 않은 계정입니다.")
+    return dict(member)
