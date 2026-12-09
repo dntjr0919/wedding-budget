@@ -1,5 +1,5 @@
-const CACHE_NAME = 'wedding-budget-v9';
-const APP_SHELL = ['/', '/manifest.json', '/icon-512.png', '/badge-96.png', '/app.js?v=9'];
+const CACHE_NAME = 'wedding-budget-static-v1';
+const APP_SHELL = ['/', '/index.html', '/app.js', '/manifest.json', '/icon-512.png', '/badge-96.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -10,11 +10,10 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    )
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
   );
-  self.clients.claim();
 });
 
 self.addEventListener('fetch', (event) => {
@@ -30,18 +29,23 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 정적 리소스는 네트워크 우선, 오프라인 시 캐시 폴백
-  event.respondWith(
-    fetch(event.request)
-      .then((res) => {
-        if (res && res.ok && url.origin === self.location.origin) {
-          const clone = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
-        }
-        return res;
-      })
-      .catch(() => caches.match(event.request))
-  );
+  // 동일 출처 정적 앱 파일: Network-First (네트워크 우선, 오프라인/실패 시 캐시 폴백)
+  if (url.origin === self.location.origin) {
+    event.respondWith(
+      fetch(event.request, { cache: 'no-cache' })
+        .then((res) => {
+          if (res && res.ok) {
+            const clone = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return res;
+        })
+        .catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
+  event.respondWith(fetch(event.request));
 });
 
 self.addEventListener('push', (event) => {

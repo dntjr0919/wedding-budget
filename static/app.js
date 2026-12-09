@@ -1356,6 +1356,15 @@
 
   // ==================== PWA 서비스 워커 및 설치 프롬프트 ====================
   if ('serviceWorker' in navigator) {
+    let refreshing = false;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || refreshing) return;
+      refreshing = true;
+      window.location.reload();
+    });
+
     navigator.serviceWorker.register('/sw.js').then((reg) => {
       reg.update().catch(() => {});
     }).catch(() => {});
