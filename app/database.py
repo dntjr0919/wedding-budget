@@ -1,3 +1,5 @@
+import base64
+import json
 import os
 import sqlite3
 from datetime import datetime, timezone
@@ -119,6 +121,16 @@ def init_db():
             content TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_email TEXT NOT NULL,
+            actor_role TEXT NOT NULL,
+            endpoint TEXT UNIQUE NOT NULL,
+            p256dh TEXT NOT NULL,
+            auth TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
         """
     )
 
@@ -143,6 +155,37 @@ def init_db():
 
     conn.commit()
     conn.close()
+    get_vapid_keys()
+
+
+def get_vapid_keys() -> tuple[str, str]:
+    pub = os.getenv("VAPID_PUBLIC_KEY", "").strip()
+    priv = os.getenv("VAPID_PRIVATE_KEY", "").strip()
+    if pub and priv:
+        return pub, priv
+
+    data_dir = os.path.dirname(DB_PATH) or "./data"
+    os.makedirs(data_dir, exist_ok=True)
+    keys_path = os.path.join(data_dir, "vapid_keys.json")
+    if os.path.exists(keys_path):
+        with open(keys_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if data.get("public_key") and data.get("private_key"):
+                return data["public_key"], data["private_key"]
+
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    priv_bytes = private_key.private_numbers().private_value.to_bytes(32, "big")
+    pub_bytes = private_key.public_key().public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    pub = base64.urlsafe_b64encode(pub_bytes).rstrip(b"=").decode("ascii")
+    priv = base64.urlsafe_b64encode(priv_bytes).rstrip(b"=").decode("ascii")
+
+    with open(keys_path, "w", encoding="utf-8") as f:
+        json.dump({"public_key": pub, "private_key": priv}, f, indent=2)
+
+    return pub, priv
 
 
 def seed_default_items(cur: sqlite3.Cursor):

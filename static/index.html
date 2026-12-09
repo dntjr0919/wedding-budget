@@ -454,6 +454,19 @@
         </button>
       </div>
     </div>
+    <!-- 기기 푸시 알림 토글 배너 -->
+    <div id="push-banner" class="px-4 py-3 border-b border-line bg-ivory flex items-center justify-between gap-2.5">
+      <div class="min-w-0 flex-1">
+        <div class="text-xs font-semibold text-ink">기기 푸시 알림</div>
+        <p id="push-status-desc" class="text-[11px] text-muted leading-snug mt-0.5">
+          상대방이 수정·댓글·채팅을 남기면 알림을 받습니다.
+        </p>
+      </div>
+      <button id="btn-push-toggle" type="button"
+              class="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl border border-line bg-card hover:bg-subtle text-xs font-semibold text-ink transition">
+        알림 켜기
+      </button>
+    </div>
     <div id="notif-list" class="flex-1 overflow-y-auto divide-y divide-line p-2">
       <!-- JS 렌더링 -->
     </div>
@@ -545,7 +558,7 @@
 
   <!-- ==================== 7. 멤버 초대 및 호스트 Drive 백업 모달 ==================== -->
   <div id="manage-modal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-    <div class="w-full max-w-md bg-card rounded-2xl border border-line p-6 shadow-xl space-y-5 text-xs">
+    <div class="w-full max-w-md max-h-[90vh] overflow-y-auto bg-card rounded-2xl border border-line p-6 shadow-xl space-y-5 text-xs">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-bold">멤버 관리 및 Drive 자동 백업</h3>
         <button type="button" onclick="closeModal('manage-modal')" class="text-muted hover:text-ink">
@@ -562,14 +575,16 @@
       <!-- 호스트 전용 파트너 초대 폼 -->
       <form id="invite-form" class="hidden p-3.5 rounded-xl bg-subtle border border-line space-y-2.5">
         <div class="font-semibold text-ink">파트너 Google 계정 초대 (호스트 전용)</div>
-        <div class="flex gap-2">
+        <div class="flex flex-col sm:flex-row gap-2">
           <input id="inv-email" type="email" placeholder="partner@gmail.com" required
-                 class="flex-1 px-3 py-2 rounded-xl border border-line bg-card outline-none focus:border-sage" />
-          <select id="inv-role" class="px-2.5 py-2 rounded-xl border border-line bg-card">
-            <option value="bride">신부</option>
-            <option value="groom">신랑</option>
-          </select>
-          <button type="submit" class="px-3.5 py-2 rounded-xl bg-sage text-white font-semibold shrink-0">초대</button>
+                 class="w-full min-w-0 flex-1 px-3 py-2 rounded-xl border border-line bg-card outline-none focus:border-sage" />
+          <div class="flex items-center gap-2 shrink-0">
+            <select id="inv-role" class="flex-1 sm:flex-none px-2.5 py-2 rounded-xl border border-line bg-card">
+              <option value="bride">신부</option>
+              <option value="groom">신랑</option>
+            </select>
+            <button type="submit" class="px-3.5 py-2 rounded-xl bg-sage text-white font-semibold shrink-0 whitespace-nowrap">초대</button>
+          </div>
         </div>
       </form>
 
@@ -616,6 +631,6 @@
   <!-- 토스트 알림 -->
   <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-ink text-white text-xs font-medium shadow-lg transition"></div>
 
-  <script src="/app.js?v=4"></script>
+  <script src="/app.js?v=5"></script>
 </body>
 </html>

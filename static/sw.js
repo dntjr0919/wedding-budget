@@ -1,5 +1,5 @@
-const CACHE_NAME = 'wedding-budget-v4';
-const APP_SHELL = ['/', '/manifest.json', '/icon-512.png', '/app.js?v=4'];
+const CACHE_NAME = 'wedding-budget-v5';
+const APP_SHELL = ['/', '/manifest.json', '/icon-512.png', '/app.js?v=5'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -41,5 +41,41 @@ self.addEventListener('fetch', (event) => {
         return res;
       })
       .catch(() => caches.match(event.request))
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let data = { title: '우리의 결혼 준비 가계부', body: '새로운 알림이 있습니다.', url: '/' };
+  if (event.data) {
+    try {
+      data = { ...data, ...event.data.json() };
+    } catch (e) {
+      data.body = event.data.text() || data.body;
+    }
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: '/icon-512.png',
+      badge: '/icon-512.png',
+      data: { url: data.url || '/' },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if (client.url.includes(self.location.origin) && 'focus' in client) {
+          return client.focus();
+        }
+      }
+      if (clients.openWindow) {
+        return clients.openWindow(targetUrl);
+      }
+    })
   );
 });

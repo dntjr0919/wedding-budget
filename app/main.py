@@ -1,10 +1,12 @@
 import asyncio
+import json
+import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, HTTPException, Response, UploadFile, File
+from fastapi import FastAPI, Depends, HTTPException, Response, UploadFile, File, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .database import init_db, get_conn, seed_default_items, utc_now
+from .database import init_db, get_conn, seed_default_items, utc_now, get_vapid_keys
 from .auth import router as auth_router, get_current_user
 from .gdrive_backup import backup_scheduler_loop, mark_dirty, run_backup_sync
 from .excel_service import generate_budget_excel, import_budget_excel
@@ -62,6 +64,67 @@ class ItemUpdate(BaseModel):
 
 class CommentCreate(BaseModel):
     content: str
+
+
+class PushKeys(BaseModel):
+    p256dh: str
+    auth: str
+
+
+class PushSubscribeRequest(BaseModel):
+    endpoint: str
+    keys: PushKeys
+
+
+class PushUnsubscribeRequest(BaseModel):
+    endpoint: str
+
+
+def send_push_to_others(sender_email: str, title: str, body: str, url: str = "/"):
+    try:
+        from pywebpush import webpush, WebPushException
+    except ImportError:
+        return
+
+    conn = get_conn()
+    subs = conn.execute(
+        "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_email != ?",
+        (sender_email,),
+    ).fetchall()
+    conn.close()
+    if not subs:
+        return
+
+    _, priv_key = get_vapid_keys()
+    claims_sub = os.getenv("VAPID_CLAIMS_SUB", "mailto:admin@wedding-budget.local")
+    payload = json.dumps({"title": title, "body": body, "url": url}, ensure_ascii=False)
+    expired_endpoints = []
+
+    for sub in subs:
+        try:
+            webpush(
+                subscription_info={
+                    "endpoint": sub["endpoint"],
+                    "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]},
+                },
+                data=payload,
+                vapid_private_key=priv_key,
+                vapid_claims={"sub": claims_sub},
+            )
+        except WebPushException as ex:
+            if ex.response is not None and ex.response.status_code in (404, 410):
+                expired_endpoints.append(sub["endpoint"])
+        except Exception:
+            pass
+
+    if expired_endpoints:
+        conn = get_conn()
+        conn.executemany(
+            "DELETE FROM push_subscriptions WHERE endpoint = ?",
+            [(ep,) for ep in expired_endpoints],
+        )
+        conn.commit()
+        conn.close()
 
 
 def log_activity(cur, user: dict, action: str, target_type: str, target_id: int | None, item_name: str, summary: str):
@@ -257,7 +320,7 @@ def reorder_categories(req: CategoryReorder, user: dict = Depends(get_current_us
 
 
 @app.post("/api/categories/{category_id}/items")
-def create_item(category_id: int, req: CategoryCreate, user: dict = Depends(get_current_user)):
+def create_item(category_id: int, req: CategoryCreate, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
     conn = get_conn()
     cur = conn.cursor()
     now = utc_now()
@@ -272,15 +335,17 @@ def create_item(category_id: int, req: CategoryCreate, user: dict = Depends(get_
         (category_id, req.name.strip() or "새 항목", max_order + 1, user["role"], now),
     )
     item_id = cur.lastrowid
-    log_activity(cur, user, "CREATE", "ITEM", item_id, req.name, f"새 항목 [{req.name}] 추가")
+    summary = f"새 항목 [{req.name}] 추가"
+    log_activity(cur, user, "CREATE", "ITEM", item_id, req.name, summary)
     conn.commit()
     conn.close()
     mark_dirty()
+    background_tasks.add_task(send_push_to_others, user["email"], "우리의 결혼 준비 가계부", summary, "/")
     return {"id": item_id, "updated_at": now}
 
 
 @app.patch("/api/items/{item_id}")
-def update_item(item_id: int, req: ItemUpdate, user: dict = Depends(get_current_user)):
+def update_item(item_id: int, req: ItemUpdate, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
     conn = get_conn()
     cur = conn.cursor()
     row = cur.execute("SELECT * FROM budget_items WHERE id = ?", (item_id,)).fetchone()
@@ -312,7 +377,9 @@ def update_item(item_id: int, req: ItemUpdate, user: dict = Depends(get_current_
     set_clause = ", ".join(f"{k} = ?" for k in updates.keys())
     cur.execute(f"UPDATE budget_items SET {set_clause} WHERE id = ?", (*updates.values(), item_id))
 
+    summary = ""
     if changed_fields:
+        summary = f"[{updates.get('name', current['name'])}] " + ", ".join(changed_fields[:3])
         log_activity(
             cur,
             user,
@@ -320,13 +387,15 @@ def update_item(item_id: int, req: ItemUpdate, user: dict = Depends(get_current_
             "ITEM",
             item_id,
             updates.get("name", current["name"]),
-            f"[{updates.get('name', current['name'])}] " + ", ".join(changed_fields[:3]),
+            summary,
         )
 
     conn.commit()
     updated_row = dict(cur.execute("SELECT * FROM budget_items WHERE id = ?", (item_id,)).fetchone())
     conn.close()
     mark_dirty()
+    if summary:
+        background_tasks.add_task(send_push_to_others, user["email"], "예산 항목 변경", summary, "/")
 
     updated_row["total_amount"] = updated_row["deposit"] + updated_row["interim"] + updated_row["balance"]
     updated_row["remaining_amount"] = updated_row["total_amount"] - updated_row["paid_amount"]
@@ -334,15 +403,17 @@ def update_item(item_id: int, req: ItemUpdate, user: dict = Depends(get_current_
 
 
 @app.delete("/api/items/{item_id}")
-def delete_item(item_id: int, user: dict = Depends(get_current_user)):
+def delete_item(item_id: int, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
     conn = get_conn()
     cur = conn.cursor()
     row = cur.execute("SELECT name FROM budget_items WHERE id = ?", (item_id,)).fetchone()
     if row:
         cur.execute("DELETE FROM budget_items WHERE id = ?", (item_id,))
-        log_activity(cur, user, "DELETE", "ITEM", item_id, row["name"], f"항목 [{row['name']}] 삭제")
+        summary = f"항목 [{row['name']}] 삭제"
+        log_activity(cur, user, "DELETE", "ITEM", item_id, row["name"], summary)
         conn.commit()
         mark_dirty()
+        background_tasks.add_task(send_push_to_others, user["email"], "예산 항목 삭제", summary, "/")
     conn.close()
     return {"ok": True}
 
@@ -358,7 +429,7 @@ def list_comments(item_id: int, user: dict = Depends(get_current_user)):
 
 
 @app.post("/api/items/{item_id}/comments")
-def add_comment(item_id: int, req: CommentCreate, user: dict = Depends(get_current_user)):
+def add_comment(item_id: int, req: CommentCreate, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
     content = req.content.strip()
     if not content:
         raise HTTPException(status_code=400, detail="댓글 내용을 입력하세요.")
@@ -378,10 +449,12 @@ def add_comment(item_id: int, req: CommentCreate, user: dict = Depends(get_curre
         (item_id, user["role"], user.get("name") or user["email"], content, now),
     )
     comment_id = cur.lastrowid
-    log_activity(cur, user, "COMMENT", "ITEM", item_id, item["name"], f"[{item['name']}] 새 댓글: {content[:30]}")
+    summary = f"[{item['name']}] 새 댓글: {content[:30]}"
+    log_activity(cur, user, "COMMENT", "ITEM", item_id, item["name"], summary)
     conn.commit()
     conn.close()
     mark_dirty()
+    background_tasks.add_task(send_push_to_others, user["email"], "새 항목 댓글", summary, "/")
     return {"id": comment_id, "created_at": now}
 
 
@@ -396,7 +469,7 @@ def list_chat_messages(user: dict = Depends(get_current_user)):
 
 
 @app.post("/api/chat")
-def add_chat_message(req: CommentCreate, user: dict = Depends(get_current_user)):
+def add_chat_message(req: CommentCreate, background_tasks: BackgroundTasks, user: dict = Depends(get_current_user)):
     content = req.content.strip()
     if not content:
         raise HTTPException(status_code=400, detail="메시지 내용을 입력하세요.")
@@ -411,11 +484,52 @@ def add_chat_message(req: CommentCreate, user: dict = Depends(get_current_user))
         (user["email"], user["role"], content, now),
     )
     msg_id = cur.lastrowid
-    log_activity(cur, user, "CHAT", "CHAT", msg_id, "전체 채팅", f"전체 채팅 메시지 등록: {content[:30]}")
+    summary = f"전체 채팅 메시지 등록: {content[:30]}"
+    log_activity(cur, user, "CHAT", "CHAT", msg_id, "전체 채팅", summary)
     conn.commit()
     conn.close()
     mark_dirty()
+    sender_name = user.get("name") or user["email"]
+    background_tasks.add_task(send_push_to_others, user["email"], f"{sender_name}님의 채팅", content[:60], "/")
     return {"id": msg_id, "created_at": now}
+
+
+@app.get("/api/push/vapid-public-key")
+def get_vapid_public_key(user: dict = Depends(get_current_user)):
+    pub_key, _ = get_vapid_keys()
+    return {"publicKey": pub_key}
+
+
+@app.post("/api/push/subscribe")
+def subscribe_push(req: PushSubscribeRequest, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    conn.execute(
+        """
+        INSERT INTO push_subscriptions (user_email, actor_role, endpoint, p256dh, auth, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(endpoint) DO UPDATE SET
+            user_email = excluded.user_email,
+            actor_role = excluded.actor_role,
+            p256dh = excluded.p256dh,
+            auth = excluded.auth
+        """,
+        (user["email"], user["role"], req.endpoint, req.keys.p256dh, req.keys.auth, utc_now()),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.delete("/api/push/subscribe")
+def unsubscribe_push(req: PushUnsubscribeRequest, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    conn.execute(
+        "DELETE FROM push_subscriptions WHERE endpoint = ? AND user_email = ?",
+        (req.endpoint, user["email"]),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
 
 
 @app.post("/api/backup/now")

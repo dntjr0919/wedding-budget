@@ -845,8 +845,119 @@
   });
   document.getElementById('comment-close').addEventListener('click', () => closeModal('comment-modal'));
 
-  // ==================== 알림 피드 & 모두 읽음 ====================
-  document.getElementById('btn-notifications').addEventListener('click', () => {
+  // ==================== 알림 피드 & 모두 읽음 & Web Push ====================
+  function isPushSupported() {
+    return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const rawData = window.atob(base64);
+    const outputArray = new Uint8Array(rawData.length);
+    for (let i = 0; i < rawData.length; ++i) {
+      outputArray[i] = rawData.charCodeAt(i);
+    }
+    return outputArray;
+  }
+
+  async function refreshPushUI() {
+    const btn = document.getElementById('btn-push-toggle');
+    const desc = document.getElementById('push-status-desc');
+    if (!btn || !desc) return;
+
+    if (!isPushSupported()) {
+      btn.classList.add('hidden');
+      desc.textContent = '아이폰은 공유 → 홈 화면에 추가 후 실행하면 푸시 알림을 켤 수 있습니다';
+      return;
+    }
+
+    btn.classList.remove('hidden');
+    if (Notification.permission === 'denied') {
+      btn.textContent = '차단됨';
+      btn.className = 'shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl border border-line bg-subtle text-xs font-semibold text-muted cursor-not-allowed';
+      desc.textContent = '브라우저 설정에서 알림 권한을 허용해 주세요.';
+      return;
+    }
+
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub && Notification.permission === 'granted') {
+      btn.textContent = '켜짐';
+      btn.className = 'shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl border border-sage/30 bg-sage-light text-xs font-semibold text-sage-ink transition';
+      desc.textContent = '이 기기에서 실시간 푸시 알림을 받고 있습니다.';
+    } else {
+      btn.textContent = '기기 푸시 알림 켜기';
+      btn.className = 'shrink-0 whitespace-nowrap px-3 py-1.5 rounded-xl border border-line bg-card hover:bg-subtle text-xs font-semibold text-ink transition';
+      desc.textContent = '상대방이 수정·댓글·채팅을 남기면 알림을 받습니다.';
+    }
+  }
+
+  async function enableWebPush() {
+    if (!isPushSupported()) return false;
+    if (Notification.permission === 'default') {
+      await Notification.requestPermission();
+    }
+    if (Notification.permission !== 'granted') {
+      await refreshPushUI();
+      return false;
+    }
+
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const keyRes = await fetch('/api/push/vapid-public-key', { cache: 'no-store' });
+      if (!keyRes.ok) return false;
+      const { publicKey } = await keyRes.json();
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
+    }
+
+    const subJson = sub.toJSON();
+    await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpoint: subJson.endpoint,
+        keys: subJson.keys,
+      }),
+    });
+    await refreshPushUI();
+    return true;
+  }
+
+  async function disableWebPush() {
+    if (!isPushSupported()) return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      const endpoint = sub.endpoint;
+      await sub.unsubscribe();
+      await fetch('/api/push/subscribe', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint }),
+      });
+    }
+    await refreshPushUI();
+  }
+
+  document.getElementById('btn-push-toggle').addEventListener('click', async () => {
+    if (!isPushSupported() || Notification.permission === 'denied') return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub && Notification.permission === 'granted') {
+      await disableWebPush();
+      showToast('기기 푸시 알림을 껐습니다.');
+    } else {
+      const ok = await enableWebPush();
+      if (ok) showToast('기기 푸시 알림이 켜졌습니다.');
+    }
+  });
+
+  document.getElementById('btn-notifications').addEventListener('click', async () => {
     const listEl = document.getElementById('notif-list');
     if (!state.recentLogs.length) {
       listEl.innerHTML = `<div class="py-12 text-center text-xs text-muted">최근 변경 내역이 없습니다.</div>`;
@@ -872,6 +983,11 @@
     }
     document.getElementById('drawer-backdrop').classList.remove('hidden');
     document.getElementById('notif-drawer').classList.remove('hidden');
+    await refreshPushUI();
+    if (isPushSupported() && Notification.permission === 'default') {
+      const ok = await enableWebPush();
+      if (ok) showToast('기기 푸시 알림이 켜졌습니다.');
+    }
   });
 
   document.getElementById('btn-read-all').addEventListener('click', async () => {
