@@ -99,6 +99,10 @@
     isSyncChecking = true;
     try {
       const res = await fetch('/api/sync-state', { cache: 'no-store' });
+      if (res.status === 403) {
+        await loadBootstrap();
+        return;
+      }
       if (!res.ok) return;
       const d = await res.json();
       const sig = `${d.latest_log_id}|${d.latest_chat_id}|${d.latest_item_ts}`;
@@ -1344,18 +1348,47 @@
     const mList = document.getElementById('member-list');
     mList.innerHTML = state.members.map((m) => {
       const rLabel = m.role === 'groom' ? state.settings.groom_label : state.settings.bride_label;
+      const canRemove = state.me.is_host && !m.is_host && m.email !== state.me.email;
       return `
-        <div class="flex items-center justify-between px-3 py-2 rounded-xl bg-subtle">
-          <div>
-            <span class="font-semibold text-ink">${escapeHtml(m.name || m.email)}</span>
-            <span class="text-muted ml-1">(${m.email})</span>
+        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-subtle">
+          <div class="min-w-0 flex-1">
+            <div class="font-semibold text-ink truncate">${escapeHtml(m.name || m.email)}</div>
+            <div class="text-[11px] text-muted truncate">${escapeHtml(m.email)}</div>
           </div>
-          <span class="px-2 py-0.5 rounded bg-card border border-line font-semibold">
-            ${rLabel}${m.is_host ? ' · 호스트' : ''}
-          </span>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <span class="px-2 py-0.5 rounded bg-card border border-line font-semibold whitespace-nowrap shrink-0">
+              ${rLabel}${m.is_host ? ' · 호스트' : ''}
+            </span>
+            ${canRemove ? `
+              <button type="button" data-remove-member="${escapeHtml(m.email)}" title="멤버 내보내기"
+                      class="p-1 rounded-lg text-muted hover:text-red-600 hover:bg-red-50 transition shrink-0">
+                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+              </button>
+            ` : ''}
+          </div>
         </div>
       `;
     }).join('');
+
+    mList.querySelectorAll('[data-remove-member]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const email = btn.dataset.removeMember;
+        if (!confirm(`[${email}] 멤버를 이 가계부에서 내보낼까요?`)) return;
+        const res = await fetch(`/api/workspaces/members/${encodeURIComponent(email)}`, {
+          method: 'DELETE',
+        });
+        if (res.ok) {
+          await loadBootstrap();
+          document.getElementById('btn-manage').click();
+          showToast(`${email} 멤버를 내보냈습니다.`);
+        } else {
+          const err = await res.json().catch(() => ({}));
+          showToast(err.detail || '멤버 내보내기에 실패했습니다.');
+        }
+      });
+    });
+
+    if (window.lucide) lucide.createIcons();
 
     const invForm = document.getElementById('invite-form');
     const btnDrive = document.getElementById('btn-reconnect-drive');

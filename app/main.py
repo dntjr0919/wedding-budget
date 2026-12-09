@@ -502,6 +502,40 @@ def invite_member(req: InviteRequest, user: dict = Depends(get_current_user)):
     return {"ok": True}
 
 
+@app.delete("/api/workspaces/members/{member_email}")
+def remove_workspace_member(member_email: str, user: dict = Depends(get_current_user)):
+    ws_id = user["workspace_id"]
+    target_email = member_email.strip().lower()
+
+    conn = get_conn()
+    cur = conn.cursor()
+    ws = cur.execute("SELECT owner_email FROM workspaces WHERE id = ?", (ws_id,)).fetchone()
+    if not user["is_host"] and (not ws or ws["owner_email"] != user["email"]):
+        conn.close()
+        raise HTTPException(status_code=403, detail="호스트만 멤버를 내보낼 수 있습니다.")
+
+    if target_email == user["email"]:
+        conn.close()
+        raise HTTPException(status_code=400, detail="호스트 본인은 내보낼 수 없습니다.")
+
+    member = cur.execute(
+        "SELECT 1 FROM workspace_members WHERE workspace_id = ? AND user_email = ?",
+        (ws_id, target_email),
+    ).fetchone()
+    if not member:
+        conn.close()
+        raise HTTPException(status_code=404, detail="해당 멤버를 찾을 수 없습니다.")
+
+    cur.execute("DELETE FROM workspace_members WHERE workspace_id = ? AND user_email = ?", (ws_id, target_email))
+    cur.execute("DELETE FROM push_subscriptions WHERE workspace_id = ? AND user_email = ?", (ws_id, target_email))
+    cur.execute("UPDATE users SET workspace_id = NULL WHERE email = ? AND workspace_id = ?", (target_email, ws_id))
+    log_activity(cur, user, "DELETE", "MEMBER", None, target_email, f"멤버 [{target_email}] 내보내기")
+    conn.commit()
+    conn.close()
+    mark_dirty(ws_id)
+    return {"ok": True}
+
+
 @app.patch("/api/workspace")
 def update_workspace_title(req: WorkspaceUpdate, user: dict = Depends(get_current_user)):
     new_title = req.title.strip()
