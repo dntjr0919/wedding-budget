@@ -64,7 +64,7 @@
   let isSyncChecking = false;
 
   function isUserEditing() {
-    const ids = ['detail-drawer', 'settings-modal', 'manage-modal', 'item-modal'];
+    const ids = ['detail-drawer', 'settings-modal', 'manage-modal', 'item-modal', 'workspace-title-input'];
     for (const id of ids) {
       const el = document.getElementById(id);
       if (el && !el.classList.contains('hidden')) return true;
@@ -203,6 +203,13 @@
   // ==================== 헤더 & D-Day & 알림 배지 ====================
   function renderHeader() {
     const { settings, me, unreadCount } = state;
+    const title = (settings && settings.title) || '우리의 결혼 준비 가계부';
+    const titleInput = document.getElementById('workspace-title-input');
+    if (titleInput && titleInput.classList.contains('hidden')) {
+      document.getElementById('workspace-title').textContent = title;
+    }
+    document.title = title;
+
     const roleLabel = me.role === 'groom' ? settings.groom_label : settings.bride_label;
     const meBadge = document.getElementById('me-badge');
     meBadge.textContent = `${roleLabel} (${me.name || me.email})`;
@@ -1227,6 +1234,81 @@
     }
   });
 
+  // ==================== 상단 헤더 가계부 제목 인라인 수정 ====================
+  (() => {
+    const titleBtn = document.getElementById('workspace-title-btn');
+    const titleEl = document.getElementById('workspace-title');
+    const titleInput = document.getElementById('workspace-title-input');
+    if (!titleBtn || !titleEl || !titleInput) return;
+
+    let cancelled = false;
+    let saving = false;
+
+    const finishEdit = () => {
+      titleInput.classList.add('hidden');
+      titleBtn.classList.remove('hidden');
+      flushPendingSync();
+    };
+
+    const commitTitle = async () => {
+      if (saving) return;
+      if (cancelled) {
+        cancelled = false;
+        finishEdit();
+        return;
+      }
+      const nextTitle = titleInput.value.trim();
+      const prevTitle = (state.settings && state.settings.title) || titleEl.textContent;
+      if (!nextTitle || nextTitle === prevTitle) {
+        finishEdit();
+        return;
+      }
+      saving = true;
+      try {
+        const res = await fetch('/api/workspace', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: nextTitle }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (state.settings) state.settings.title = data.title;
+          titleEl.textContent = data.title;
+          document.title = data.title;
+          showToast('가계부 제목이 변경되었습니다.');
+        } else {
+          const err = await res.json().catch(() => ({}));
+          showToast(err.detail || '제목 변경에 실패했습니다.');
+        }
+      } finally {
+        saving = false;
+        finishEdit();
+      }
+    };
+
+    titleBtn.addEventListener('click', () => {
+      cancelled = false;
+      titleInput.value = (state.settings && state.settings.title) || titleEl.textContent.trim();
+      titleBtn.classList.add('hidden');
+      titleInput.classList.remove('hidden');
+      titleInput.focus();
+      titleInput.select();
+    });
+
+    titleInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        titleInput.blur();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        cancelled = true;
+        titleInput.blur();
+      }
+    });
+
+    titleInput.addEventListener('blur', commitTitle);
+  })();
+
   // ==================== 예식일/설정 모달 & 멤버 초대/백업 모달 ====================
   document.getElementById('btn-dday').addEventListener('click', () => {
     document.getElementById('s-date').value = state.settings.wedding_date || '';
@@ -1275,9 +1357,15 @@
       `;
     }).join('');
 
+    const invForm = document.getElementById('invite-form');
+    const btnDrive = document.getElementById('btn-reconnect-drive');
     if (state.me.is_host) {
-      document.getElementById('invite-form').classList.remove('hidden');
-      document.getElementById('btn-reconnect-drive').classList.remove('hidden');
+      invForm.classList.remove('hidden');
+      btnDrive.classList.remove('hidden');
+      btnDrive.textContent = state.settings.has_drive_backup ? 'Drive 권한 다시 연결' : 'Google Drive 백업 연결';
+    } else {
+      invForm.classList.add('hidden');
+      btnDrive.classList.add('hidden');
     }
 
     const bBadge = document.getElementById('backup-status-badge');

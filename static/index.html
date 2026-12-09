@@ -112,16 +112,11 @@
         등록되지 않은 Google 계정입니다. 호스트에게 먼저 초대를 요청해 주세요.
       </div>
 
-      <div class="mt-7 space-y-3">
-        <a href="/auth/login?mode=member"
+      <div class="mt-7">
+        <a href="/auth/login"
            class="w-full flex items-center justify-center gap-2.5 bg-sage hover:bg-sage-dark text-white font-semibold py-3 px-4 rounded-xl transition shadow-sm">
           <i data-lucide="log-in" class="w-4 h-4"></i>
           <span>Google 계정으로 시작하기</span>
-        </a>
-        <a href="/auth/login?mode=host"
-           class="w-full flex items-center justify-center gap-2 bg-subtle hover:bg-container text-ink text-xs font-medium py-2.5 px-4 rounded-xl border border-line transition">
-          <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-sage"></i>
-          <span>호스트 로그인 (Google Drive 자동 백업 연결)</span>
         </a>
       </div>
       <p class="text-[11px] text-muted mt-5">
@@ -229,7 +224,13 @@
       <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 sm:py-0 sm:h-16 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
         <!-- 1행: 앱 제목 + D-Day 배지 -->
         <div class="flex items-center justify-between sm:justify-start gap-2.5 min-w-0">
-          <h1 class="text-base sm:text-lg font-bold tracking-tight truncate">우리의 결혼 준비 가계부</h1>
+          <button id="workspace-title-btn" type="button" title="클릭하여 가계부 제목 수정"
+                  class="group flex items-center gap-1.5 min-w-0 cursor-pointer text-left hover:text-sage transition">
+            <h1 id="workspace-title" class="text-base sm:text-lg font-bold tracking-tight truncate">우리의 결혼 준비 가계부</h1>
+            <i data-lucide="pencil" class="w-3.5 h-3.5 text-muted/60 group-hover:text-sage shrink-0 transition"></i>
+          </button>
+          <input id="workspace-title-input" type="text" maxlength="60"
+                 class="hidden text-base sm:text-lg font-bold tracking-tight bg-ivory border border-sage rounded-lg px-2 py-0.5 outline-none focus:ring-2 focus:ring-sage/20 min-w-[150px] max-w-[260px]" />
           <button id="btn-dday" type="button"
                   class="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-gold-light text-gold-ink border border-gold/30 hover:opacity-90 transition">
             <i data-lucide="calendar-heart" class="w-3.5 h-3.5"></i>
@@ -702,8 +703,8 @@
           <button id="btn-backup-now" type="button" class="px-3 py-1.5 rounded-lg bg-card border border-line hover:bg-subtle font-medium">
             지금 즉시 백업
           </button>
-          <a id="btn-reconnect-drive" href="/auth/login?mode=host" class="hidden px-3 py-1.5 rounded-lg bg-sage-light text-sage-ink font-semibold">
-            Drive 권한 다시 연결
+          <a id="btn-reconnect-drive" href="/auth/connect-drive" class="hidden px-3 py-1.5 rounded-lg bg-sage-light text-sage-ink font-semibold">
+            Google Drive 백업 연결
           </a>
         </div>
       </div>

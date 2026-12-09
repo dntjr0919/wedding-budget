@@ -36,22 +36,41 @@ def resolve_redirect_uri(request: Request) -> str:
 
 
 @router.get("/login")
-def google_login(request: Request, mode: str = "member"):
+def google_login(request: Request):
     """
-    mode='host'일 때만 Google Drive 백업 권한(drive.file) 및 offline refresh_token 요청
+    기본 프로필/이메일 스코프(openid email profile)만 요청해 경고 없이 로그인
     """
     scopes = ["openid", "email", "profile"]
     params = {
         "client_id": CLIENT_ID,
         "redirect_uri": resolve_redirect_uri(request),
         "response_type": "code",
-        "scope": " ".join(scopes + (["https://www.googleapis.com/auth/drive.file"] if mode == "host" else [])),
-        "state": mode,
+        "scope": " ".join(scopes),
+        "state": "login",
     }
-    if mode == "host":
-        params["access_type"] = "offline"
-        params["prompt"] = "consent"
+    return RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}")
 
+
+@router.get("/connect-drive")
+def connect_drive(request: Request):
+    """
+    호스트 전용 Google Drive 백업 권한(drive.file) 및 offline refresh_token 추가 승인
+    """
+    user = get_current_user(request)
+    if not user["is_host"]:
+        raise HTTPException(status_code=403, detail="호스트만 Google Drive 백업을 연결할 수 있습니다.")
+
+    scopes = ["openid", "email", "profile", "https://www.googleapis.com/auth/drive.file"]
+    params = {
+        "client_id": CLIENT_ID,
+        "redirect_uri": resolve_redirect_uri(request),
+        "response_type": "code",
+        "scope": " ".join(scopes),
+        "state": "connect-drive",
+        "access_type": "offline",
+        "prompt": "consent",
+        "login_hint": user["email"],
+    }
     return RedirectResponse(f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}")
 
 

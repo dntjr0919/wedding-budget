@@ -41,6 +41,10 @@ class WorkspaceJoin(BaseModel):
     role: str = "bride"
 
 
+class WorkspaceUpdate(BaseModel):
+    title: str
+
+
 class SettingsUpdate(BaseModel):
     wedding_date: str
     groom_label: str
@@ -496,6 +500,22 @@ def invite_member(req: InviteRequest, user: dict = Depends(get_current_user)):
     conn.commit()
     conn.close()
     return {"ok": True}
+
+
+@app.patch("/api/workspace")
+def update_workspace_title(req: WorkspaceUpdate, user: dict = Depends(get_current_user)):
+    new_title = req.title.strip()
+    if not new_title:
+        raise HTTPException(status_code=400, detail="가계부 제목을 입력하세요.")
+    ws_id = user["workspace_id"]
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute("UPDATE workspaces SET title = ? WHERE id = ?", (new_title, ws_id))
+    log_activity(cur, user, "UPDATE", "SETTINGS", ws_id, "가계부 제목", f"가계부 제목을 '{new_title}'(으)로 변경했습니다.")
+    conn.commit()
+    conn.close()
+    mark_dirty(ws_id)
+    return {"ok": True, "title": new_title}
 
 
 @app.put("/api/settings")
