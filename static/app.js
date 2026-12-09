@@ -6,6 +6,8 @@
     categories: [],
     items: [],
     unreadCount: 0,
+    unreadChatCount: 0,
+    latestChatAt: '',
     recentLogs: [],
     viewMode: 'category', // 'category' | 'schedule'
     activeCommentItemId: null,
@@ -51,6 +53,8 @@
     state.categories = data.categories;
     state.items = data.items;
     state.unreadCount = data.unread_count;
+    state.unreadChatCount = data.unread_chat_count || 0;
+    state.latestChatAt = data.latest_chat_at || '';
     state.recentLogs = data.recent_logs;
 
     document.getElementById('login-view').classList.add('hidden');
@@ -76,7 +80,6 @@
     const roleLabel = me.role === 'groom' ? settings.groom_label : settings.bride_label;
     const meBadge = document.getElementById('me-badge');
     meBadge.textContent = `${roleLabel} (${me.name || me.email})`;
-    meBadge.classList.remove('hidden');
 
     // D-Day 계산
     if (settings.wedding_date) {
@@ -95,6 +98,18 @@
       badge.classList.remove('hidden');
     } else {
       badge.classList.add('hidden');
+    }
+
+    // 전체 채팅 미확인 빨간 점 배지
+    const chatBadge = document.getElementById('unread-chat-badge');
+    if (chatBadge) {
+      const localChatSeen = localStorage.getItem('wb_chat_seen_at') || '';
+      const hasUnreadChat = state.unreadChatCount > 0 && (!localChatSeen || state.latestChatAt > localChatSeen);
+      if (hasUnreadChat) {
+        chatBadge.classList.remove('hidden');
+      } else {
+        chatBadge.classList.add('hidden');
+      }
     }
   }
 
@@ -286,6 +301,7 @@
                       class="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg hover:bg-gold-light text-[11px] text-muted hover:text-gold-ink">
                 <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
                 <span>${it.comment_count || 0}</span>
+                ${it.has_unread_comment ? '<span title="새 댓글" class="w-1.5 h-1.5 rounded-full bg-red-600 shrink-0"></span>' : ''}
               </button>
             </div>
           </td>
@@ -313,7 +329,8 @@
             <div class="text-[11px] text-muted tabular-nums">잔여 ${fmtWon(rem)}</div>
           </div>
           <button type="button" data-action="comment"
-                  class="shrink-0 flex flex-col items-center justify-center w-10 h-10 rounded-xl bg-subtle text-muted">
+                  class="relative shrink-0 flex flex-col items-center justify-center w-10 h-10 rounded-xl bg-subtle text-muted">
+            ${it.has_unread_comment ? '<span title="새 댓글" class="absolute top-1 right-1 w-2 h-2 rounded-full bg-red-600"></span>' : ''}
             <i data-lucide="message-circle" class="w-4 h-4"></i>
             <span class="text-[10px] font-semibold">${it.comment_count || 0}</span>
           </button>
@@ -329,11 +346,31 @@
             <span class="text-sm font-bold text-ink">${escapeHtml(title)}</span>
             <span class="text-xs text-muted">(${items.length}개)</span>
           </div>
-          <div class="flex items-center gap-3 sm:gap-5 text-xs tabular-nums">
+          <div class="flex items-center gap-2 sm:gap-4 text-xs tabular-nums">
             <span class="hidden sm:inline text-muted">예산 ${fmtWon(subBudget)}</span>
             <span class="font-bold text-sage-ink">총금액 ${fmtWon(subTotal)}</span>
             <span class="text-muted">지출 ${fmtWon(subPaid)}</span>
             <span class="hidden md:inline text-muted">예정 ${fmtWon(subRem)}</span>
+            ${categoryId ? `
+              <div class="inline-flex items-center gap-0.5 pl-1.5 border-l border-line">
+                <button type="button" data-cat-action="up" data-cat-id="${categoryId}" title="위로 이동"
+                        class="p-1 rounded-md text-muted hover:text-ink hover:bg-container transition">
+                  <i data-lucide="arrow-up" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" data-cat-action="down" data-cat-id="${categoryId}" title="아래로 이동"
+                        class="p-1 rounded-md text-muted hover:text-ink hover:bg-container transition">
+                  <i data-lucide="arrow-down" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" data-cat-action="rename" data-cat-id="${categoryId}" title="카테고리 이름 수정"
+                        class="p-1 rounded-md text-muted hover:text-ink hover:bg-container transition">
+                  <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                </button>
+                <button type="button" data-cat-action="delete" data-cat-id="${categoryId}" title="카테고리 삭제"
+                        class="p-1 rounded-md text-muted hover:text-red-600 hover:bg-red-50 transition">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            ` : ''}
           </div>
         </div>
 
@@ -433,6 +470,58 @@
         if (res.ok) {
           await loadBootstrap();
           showToast('새 항목이 추가되었습니다.');
+        }
+      });
+    });
+
+    // 3-1. 카테고리 순서 이동 / 이름 수정 / 삭제
+    document.querySelectorAll('[data-cat-action]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const catId = Number(btn.dataset.catId);
+        const action = btn.dataset.catAction;
+        const idx = state.categories.findIndex((c) => c.id === catId);
+        if (idx === -1) return;
+        const cat = state.categories[idx];
+
+        if (action === 'up' || action === 'down') {
+          const targetIdx = action === 'up' ? idx - 1 : idx + 1;
+          if (targetIdx < 0 || targetIdx >= state.categories.length) return;
+          const reordered = [...state.categories];
+          [reordered[idx], reordered[targetIdx]] = [reordered[targetIdx], reordered[idx]];
+          const res = await fetch('/api/categories/reorder', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ category_ids: reordered.map((c) => c.id) }),
+          });
+          if (res.ok) {
+            await loadBootstrap();
+            showToast('카테고리 순서가 변경되었습니다.');
+          }
+          return;
+        }
+
+        if (action === 'rename') {
+          const newName = prompt('새 카테고리 이름을 입력하세요:', cat.name);
+          if (!newName || !newName.trim() || newName.trim() === cat.name) return;
+          const res = await fetch(`/api/categories/${catId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: newName.trim() }),
+          });
+          if (res.ok) {
+            await loadBootstrap();
+            showToast(`카테고리 이름이 [${newName.trim()}]로 변경되었습니다.`);
+          }
+          return;
+        }
+
+        if (action === 'delete') {
+          if (!confirm(`[${cat.name}] 카테고리와 하위 항목을 모두 삭제할까요?`)) return;
+          const res = await fetch(`/api/categories/${catId}`, { method: 'DELETE' });
+          if (res.ok) {
+            await loadBootstrap();
+            showToast(`[${cat.name}] 카테고리가 삭제되었습니다.`);
+          }
         }
       });
     });
@@ -605,14 +694,92 @@
     openCommentModal(itemId);
   });
 
+  let chatPollTimer = null;
+
   function closeDrawers() {
     document.getElementById('drawer-backdrop').classList.add('hidden');
     document.getElementById('detail-drawer').classList.add('hidden');
     document.getElementById('notif-drawer').classList.add('hidden');
+    document.getElementById('chat-drawer').classList.add('hidden');
+    if (chatPollTimer) {
+      clearInterval(chatPollTimer);
+      chatPollTimer = null;
+    }
   }
   document.getElementById('drawer-close').addEventListener('click', closeDrawers);
   document.getElementById('notif-close').addEventListener('click', closeDrawers);
+  document.getElementById('chat-close').addEventListener('click', closeDrawers);
   document.getElementById('drawer-backdrop').addEventListener('click', closeDrawers);
+
+  // ==================== 전체 커플 채팅방 드로어 ====================
+  async function loadChatMessages(autoScroll = false) {
+    const listEl = document.getElementById('chat-list');
+    const wasNearBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 60;
+    const res = await fetch('/api/chat', { cache: 'no-store' });
+    if (!res.ok) return;
+    const messages = await res.json();
+
+    if (!messages.length) {
+      listEl.innerHTML = `<div class="text-center text-xs text-muted py-12">아직 대화가 없습니다. 첫 메시지를 보내보세요!</div>`;
+      return;
+    }
+
+    const latest = messages[messages.length - 1];
+    if (latest && latest.created_at) {
+      localStorage.setItem('wb_chat_seen_at', latest.created_at);
+    }
+    const chatBadge = document.getElementById('unread-chat-badge');
+    if (chatBadge) chatBadge.classList.add('hidden');
+
+    listEl.innerHTML = messages.map((m) => {
+      const isMe = m.actor_role === state.me.role;
+      const roleName = m.actor_role === 'groom' ? state.settings.groom_label : state.settings.bride_label;
+      const timeStr = new Date(m.created_at).toLocaleString('ko-KR', {
+        month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+      });
+      return `
+        <div class="flex flex-col ${isMe ? 'items-end' : 'items-start'}">
+          <span class="text-[10px] text-muted mb-1">${escapeHtml(roleName)} · ${timeStr}</span>
+          <div class="max-w-[82%] px-3.5 py-2 rounded-2xl text-xs leading-relaxed break-words ${
+            isMe ? 'bg-sage text-white rounded-br-sm' : 'bg-card border border-line text-ink rounded-bl-sm'
+          }">
+            ${escapeHtml(m.content)}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    if (autoScroll || wasNearBottom) {
+      listEl.scrollTop = listEl.scrollHeight;
+    }
+  }
+
+  document.getElementById('btn-chat').addEventListener('click', async () => {
+    closeDrawers();
+    document.getElementById('drawer-backdrop').classList.remove('hidden');
+    document.getElementById('chat-drawer').classList.remove('hidden');
+    await loadChatMessages(true);
+    chatPollTimer = setInterval(() => loadChatMessages(false), 5000);
+    setTimeout(() => document.getElementById('chat-input').focus(), 100);
+  });
+
+  document.getElementById('chat-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = document.getElementById('chat-input');
+    const content = input.value.trim();
+    if (!content) return;
+    input.value = '';
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content }),
+    });
+    if (res.ok) {
+      await loadChatMessages(true);
+    } else {
+      showToast('메시지 전송에 실패했습니다.');
+    }
+  });
 
   // ==================== 댓글 / 채팅 모달 ====================
   async function openCommentModal(itemId) {
@@ -810,6 +977,38 @@
     }
   });
 
+  // ==================== 엑셀(.xlsx) 가져오기 ====================
+  document.getElementById('btn-import-excel').addEventListener('click', async () => {
+    const fileInput = document.getElementById('import-excel-file');
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) {
+      showToast('가져올 .xlsx 파일을 먼저 선택하세요.');
+      return;
+    }
+    if (!confirm('현재 등록된 카테고리와 항목이 선택한 엑셀 파일 내용으로 교체됩니다. 계속할까요?')) {
+      return;
+    }
+
+    const formData = new FormData();
+    formData.append('file', file);
+    showToast('엑셀 파일을 가져오는 중...');
+
+    const res = await fetch('/api/import/excel', {
+      method: 'POST',
+      body: formData,
+    });
+    if (res.ok) {
+      const data = await res.json();
+      fileInput.value = '';
+      closeModal('manage-modal');
+      await loadBootstrap();
+      showToast(`가져오기 완료: 카테고리 ${data.categories}개, 항목 ${data.items}개`);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.detail || '엑셀 가져오기에 실패했습니다.', 4000);
+    }
+  });
+
   // ==================== 카테고리 추가 & 필터/뷰 전환 ====================
   document.getElementById('btn-add-category').addEventListener('click', async () => {
     const name = prompt('새 카테고리(구분) 이름을 입력하세요:');
@@ -846,6 +1045,38 @@
     document.getElementById('view-category').className = 'px-3 py-1 rounded-lg text-xs font-medium text-muted hover:text-ink';
     renderBudgetList();
     lucide.createIcons();
+  });
+
+  // ==================== PWA 서비스 워커 및 설치 프롬프트 ====================
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  }
+
+  let deferredInstallPrompt = null;
+  const btnInstall = document.getElementById('btn-pwa-install');
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if (btnInstall) btnInstall.classList.remove('hidden');
+  });
+
+  if (btnInstall) {
+    btnInstall.addEventListener('click', async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      const { outcome } = await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      if (outcome === 'accepted') {
+        btnInstall.classList.add('hidden');
+      }
+    });
+  }
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    if (btnInstall) btnInstall.classList.add('hidden');
+    showToast('홈 화면에 앱이 설치되었습니다.');
   });
 
   // 앱 시작

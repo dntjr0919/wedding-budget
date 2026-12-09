@@ -1,13 +1,13 @@
 import asyncio
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Depends, HTTPException, Response
+from fastapi import FastAPI, Depends, HTTPException, Response, UploadFile, File
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .database import init_db, get_conn, seed_default_items, utc_now
 from .auth import router as auth_router, get_current_user
 from .gdrive_backup import backup_scheduler_loop, mark_dirty, run_backup_sync
-from .excel_service import generate_budget_excel
+from .excel_service import generate_budget_excel, import_budget_excel
 
 
 @asynccontextmanager
@@ -36,6 +36,10 @@ class SettingsUpdate(BaseModel):
 
 class CategoryCreate(BaseModel):
     name: str
+
+
+class CategoryReorder(BaseModel):
+    category_ids: list[int]
 
 
 class ItemUpdate(BaseModel):
@@ -97,12 +101,28 @@ def get_bootstrap(user: dict = Depends(get_current_user)):
         (user["role"], my_last_seen),
     ).fetchall()
     unread_item_ids = {r["target_id"] for r in unread_logs if r["target_type"] == "ITEM" and r["target_id"]}
+    unread_comment_item_ids = {
+        r["item_id"]
+        for r in conn.execute(
+            "SELECT DISTINCT item_id FROM item_comments WHERE actor_role != ? AND created_at > ?",
+            (user["role"], my_last_seen),
+        ).fetchall()
+    }
+    unread_chat_count = conn.execute(
+        "SELECT COUNT(*) FROM chat_messages WHERE actor_role != ? AND created_at > ?",
+        (user["role"], my_last_seen),
+    ).fetchone()[0]
+    latest_chat_at = conn.execute(
+        "SELECT COALESCE(MAX(created_at), '') FROM chat_messages WHERE actor_role != ?",
+        (user["role"],),
+    ).fetchone()[0]
 
     for it in items:
         it["total_amount"] = it["deposit"] + it["interim"] + it["balance"]
         it["remaining_amount"] = it["total_amount"] - it["paid_amount"]
         it["comment_count"] = comment_counts.get(it["id"], 0)
-        it["has_unread"] = it["id"] in unread_item_ids
+        it["has_unread_comment"] = it["id"] in unread_comment_item_ids
+        it["has_unread"] = (it["id"] in unread_item_ids) or it["has_unread_comment"]
 
     recent_logs = [
         dict(r)
@@ -117,6 +137,8 @@ def get_bootstrap(user: dict = Depends(get_current_user)):
         "categories": categories,
         "items": items,
         "unread_count": len(unread_logs),
+        "unread_chat_count": unread_chat_count,
+        "latest_chat_at": latest_chat_at,
         "recent_logs": recent_logs,
     }
 
@@ -183,6 +205,55 @@ def create_category(req: CategoryCreate, user: dict = Depends(get_current_user))
     conn.close()
     mark_dirty()
     return {"id": cat_id}
+
+
+@app.patch("/api/categories/{category_id}")
+def update_category(category_id: int, req: CategoryCreate, user: dict = Depends(get_current_user)):
+    new_name = req.name.strip()
+    if not new_name:
+        raise HTTPException(status_code=400, detail="카테고리 이름을 입력하세요.")
+    conn = get_conn()
+    cur = conn.cursor()
+    row = cur.execute("SELECT name FROM categories WHERE id = ?", (category_id,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="카테고리를 찾을 수 없습니다.")
+    old_name = row["name"]
+    cur.execute("UPDATE categories SET name = ? WHERE id = ?", (new_name, category_id))
+    log_activity(cur, user, "UPDATE", "CATEGORY", category_id, new_name, f"카테고리 이름 변경: [{old_name}] → [{new_name}]")
+    conn.commit()
+    conn.close()
+    mark_dirty()
+    return {"ok": True, "name": new_name}
+
+
+@app.delete("/api/categories/{category_id}")
+def delete_category(category_id: int, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    cur = conn.cursor()
+    row = cur.execute("SELECT name FROM categories WHERE id = ?", (category_id,)).fetchone()
+    if not row:
+        conn.close()
+        raise HTTPException(status_code=404, detail="카테고리를 찾을 수 없습니다.")
+    cur.execute("DELETE FROM budget_items WHERE category_id = ?", (category_id,))
+    cur.execute("DELETE FROM categories WHERE id = ?", (category_id,))
+    log_activity(cur, user, "DELETE", "CATEGORY", category_id, row["name"], f"카테고리 [{row['name']}] 및 하위 항목 삭제")
+    conn.commit()
+    conn.close()
+    mark_dirty()
+    return {"ok": True}
+
+
+@app.post("/api/categories/reorder")
+def reorder_categories(req: CategoryReorder, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    cur = conn.cursor()
+    for idx, cat_id in enumerate(req.category_ids):
+        cur.execute("UPDATE categories SET sort_order = ? WHERE id = ?", (idx, cat_id))
+    conn.commit()
+    conn.close()
+    mark_dirty()
+    return {"ok": True}
 
 
 @app.post("/api/categories/{category_id}/items")
@@ -314,6 +385,39 @@ def add_comment(item_id: int, req: CommentCreate, user: dict = Depends(get_curre
     return {"id": comment_id, "created_at": now}
 
 
+@app.get("/api/chat")
+def list_chat_messages(user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    rows = conn.execute(
+        "SELECT * FROM (SELECT * FROM chat_messages ORDER BY id DESC LIMIT 100) ORDER BY id ASC"
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/chat")
+def add_chat_message(req: CommentCreate, user: dict = Depends(get_current_user)):
+    content = req.content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="메시지 내용을 입력하세요.")
+    conn = get_conn()
+    cur = conn.cursor()
+    now = utc_now()
+    cur.execute(
+        """
+        INSERT INTO chat_messages (actor_email, actor_role, content, created_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        (user["email"], user["role"], content, now),
+    )
+    msg_id = cur.lastrowid
+    log_activity(cur, user, "CHAT", "CHAT", msg_id, "전체 채팅", f"전체 채팅 메시지 등록: {content[:30]}")
+    conn.commit()
+    conn.close()
+    mark_dirty()
+    return {"id": msg_id, "created_at": now}
+
+
 @app.post("/api/backup/now")
 async def trigger_backup_now(user: dict = Depends(get_current_user)):
     ok = await asyncio.to_thread(run_backup_sync, False)
@@ -330,6 +434,35 @@ def export_excel(user: dict = Depends(get_current_user)):
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename*=UTF-8''%EA%B2%B0%ED%98%BC%EC%98%88%EC%82%B0%ED%91%9C.xlsx"},
     )
+
+
+@app.post("/api/import/excel")
+async def import_excel(file: UploadFile = File(...), user: dict = Depends(get_current_user)):
+    if not file.filename or not file.filename.lower().endswith(".xlsx"):
+        raise HTTPException(status_code=400, detail=".xlsx 파일만 업로드할 수 있습니다.")
+    file_bytes = await file.read()
+    try:
+        cat_count, item_count = import_budget_excel(file_bytes, user["role"])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=400, detail="엑셀 파일을 읽는 중 오류가 발생했습니다.")
+
+    conn = get_conn()
+    cur = conn.cursor()
+    log_activity(
+        cur,
+        user,
+        "IMPORT",
+        "EXCEL",
+        None,
+        file.filename,
+        f"엑셀 가져오기 완료 (카테고리 {cat_count}개, 항목 {item_count}개)",
+    )
+    conn.commit()
+    conn.close()
+    mark_dirty()
+    return {"ok": True, "categories": cat_count, "items": item_count}
 
 
 app.mount("/", StaticFiles(directory="static", html=True), name="static")

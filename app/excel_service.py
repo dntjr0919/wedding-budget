@@ -1,7 +1,8 @@
 import io
+from datetime import date, datetime
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from .database import get_conn
+from .database import get_conn, utc_now
 
 
 def generate_budget_excel() -> bytes:
@@ -103,3 +104,154 @@ def generate_budget_excel() -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def _to_int(val) -> int:
+    if val is None or val == "":
+        return 0
+    if isinstance(val, (int, float)):
+        return int(round(val))
+    s = str(val).strip().replace(",", "").replace("₩", "").replace("원", "").strip()
+    if not s or s == "-":
+        return 0
+    try:
+        return int(round(float(s)))
+    except ValueError:
+        return 0
+
+
+def _to_str(val) -> str:
+    if val is None:
+        return ""
+    if isinstance(val, datetime):
+        return val.strftime("%Y-%m-%d")
+    if isinstance(val, date):
+        return val.strftime("%Y-%m-%d")
+    return str(val).strip()
+
+
+def import_budget_excel(file_bytes: bytes, actor_role: str) -> tuple[int, int]:
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
+    ws = wb.active
+
+    # '구분'과 '항목'이 포함된 헤더 행 자동 탐지
+    header_row_idx = None
+    col_offset = 1  # 기본 B열(0-based index 1) 시작
+    for r_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+        texts = [_to_str(c) for c in row]
+        if "구분" in texts and "항목" in texts:
+            header_row_idx = r_idx
+            col_offset = texts.index("구분")
+            break
+
+    if header_row_idx is None:
+        raise ValueError("올바른 결혼예산표 엑셀 형식이 아닙니다. ('구분', '항목' 헤더를 찾을 수 없습니다.)")
+
+    def cell_at(row_vals, offset: int):
+        idx = col_offset + offset
+        return row_vals[idx] if idx < len(row_vals) else None
+
+    categories_order: list[str] = []
+    items_by_cat: dict[str, list[dict]] = {}
+    current_cat: str | None = None
+
+    for row in ws.iter_rows(min_row=header_row_idx + 1, values_only=True):
+        cat_val = _to_str(cell_at(row, 0))      # B열: 구분
+        schedule_val = _to_str(cell_at(row, 1)) # C열: 스케줄
+        name_val = _to_str(cell_at(row, 2))     # D열: 항목
+
+        # '총 비용' 소계/합계 행 건너뛰기
+        if cat_val == "총 비용" or name_val == "총 비용":
+            continue
+
+        # 완전 빈 행 건너뛰기
+        if not cat_val and not name_val and not schedule_val and not _to_str(cell_at(row, 3)):
+            continue
+
+        if cat_val:
+            current_cat = cat_val
+            if current_cat not in items_by_cat:
+                categories_order.append(current_cat)
+                items_by_cat[current_cat] = []
+
+        if not name_val:
+            # 카테고리만 있고 항목명이 비어 있는 행(빈 카테고리 export 등)은 카테고리만 유지
+            continue
+
+        if current_cat is None:
+            current_cat = "기타"
+            categories_order.append(current_cat)
+            items_by_cat[current_cat] = []
+
+        items_by_cat[current_cat].append({
+            "schedule": schedule_val,
+            "name": name_val,
+            "vendor": _to_str(cell_at(row, 3)),                  # E열: 업체
+            "budget": _to_int(cell_at(row, 4)),                  # F열: 예산(예상)
+            "deposit": _to_int(cell_at(row, 5)),                 # G열: 예약금
+            "interim": _to_int(cell_at(row, 6)),                 # H열: 중도금
+            "balance": _to_int(cell_at(row, 7)),                 # I열: 최종잔금
+            # J열(offset 8): 총금액 (자동 계산)
+            "groom_amount": _to_int(cell_at(row, 9)),            # K열: 신랑
+            "bride_amount": _to_int(cell_at(row, 10)),           # L열: 신부
+            "joint_amount": _to_int(cell_at(row, 11)),           # M열: 공동
+            "paid_amount": _to_int(cell_at(row, 12)),            # N열: 실제 쓴금액
+            "payment_method": _to_str(cell_at(row, 13)) or "미정", # O열: 결제 수단
+            "status": _to_str(cell_at(row, 14)) or "미정",        # P열: 진행상황
+            # Q열(offset 15): 지출 예정액 (자동 계산)
+            "memo": _to_str(cell_at(row, 16)),                   # R열: 자세히
+        })
+
+    if not categories_order:
+        raise ValueError("가져올 수 있는 카테고리 또는 항목이 없습니다.")
+
+    now = utc_now()
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute("DELETE FROM budget_items")
+    cur.execute("DELETE FROM categories")
+
+    total_items = 0
+    for c_idx, cat_name in enumerate(categories_order):
+        cur.execute(
+            "INSERT INTO categories (name, sort_order) VALUES (?, ?)",
+            (cat_name, c_idx),
+        )
+        cat_id = cur.lastrowid
+        for i_idx, it in enumerate(items_by_cat[cat_name]):
+            cur.execute(
+                """
+                INSERT INTO budget_items (
+                    category_id, schedule, name, vendor,
+                    budget, deposit, interim, balance,
+                    groom_amount, bride_amount, joint_amount, paid_amount,
+                    payment_method, status, memo,
+                    sort_order, updated_by, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    cat_id,
+                    it["schedule"],
+                    it["name"],
+                    it["vendor"],
+                    it["budget"],
+                    it["deposit"],
+                    it["interim"],
+                    it["balance"],
+                    it["groom_amount"],
+                    it["bride_amount"],
+                    it["joint_amount"],
+                    it["paid_amount"],
+                    it["payment_method"],
+                    it["status"],
+                    it["memo"],
+                    i_idx,
+                    actor_role,
+                    now,
+                ),
+            )
+            total_items += 1
+
+    conn.commit()
+    conn.close()
+    return len(categories_order), total_items
