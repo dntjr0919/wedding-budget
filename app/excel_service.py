@@ -5,10 +5,16 @@ from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from .database import get_conn, utc_now
 
 
-def generate_budget_excel() -> bytes:
+def generate_budget_excel(workspace_id: int) -> bytes:
     conn = get_conn()
-    categories = conn.execute("SELECT * FROM categories ORDER BY sort_order, id").fetchall()
-    items = conn.execute("SELECT * FROM budget_items ORDER BY sort_order, id").fetchall()
+    categories = conn.execute(
+        "SELECT * FROM categories WHERE workspace_id = ? ORDER BY sort_order, id",
+        (workspace_id,),
+    ).fetchall()
+    items = conn.execute(
+        "SELECT * FROM budget_items WHERE workspace_id = ? ORDER BY sort_order, id",
+        (workspace_id,),
+    ).fetchall()
     conn.close()
 
     items_by_cat = {}
@@ -130,7 +136,7 @@ def _to_str(val) -> str:
     return str(val).strip()
 
 
-def import_budget_excel(file_bytes: bytes, actor_role: str) -> tuple[int, int]:
+def import_budget_excel(file_bytes: bytes, actor_role: str, workspace_id: int) -> tuple[int, int]:
     wb = openpyxl.load_workbook(io.BytesIO(file_bytes), data_only=True)
     ws = wb.active
 
@@ -208,28 +214,29 @@ def import_budget_excel(file_bytes: bytes, actor_role: str) -> tuple[int, int]:
     now = utc_now()
     conn = get_conn()
     cur = conn.cursor()
-    cur.execute("DELETE FROM budget_items")
-    cur.execute("DELETE FROM categories")
+    cur.execute("DELETE FROM budget_items WHERE workspace_id = ?", (workspace_id,))
+    cur.execute("DELETE FROM categories WHERE workspace_id = ?", (workspace_id,))
 
     total_items = 0
     for c_idx, cat_name in enumerate(categories_order):
         cur.execute(
-            "INSERT INTO categories (name, sort_order) VALUES (?, ?)",
-            (cat_name, c_idx),
+            "INSERT INTO categories (workspace_id, name, sort_order) VALUES (?, ?, ?)",
+            (workspace_id, cat_name, c_idx),
         )
         cat_id = cur.lastrowid
         for i_idx, it in enumerate(items_by_cat[cat_name]):
             cur.execute(
                 """
                 INSERT INTO budget_items (
-                    category_id, schedule, name, vendor,
+                    workspace_id, category_id, schedule, name, vendor,
                     budget, deposit, interim, balance,
                     groom_amount, bride_amount, joint_amount, paid_amount,
                     payment_method, status, memo,
                     sort_order, updated_by, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
+                    workspace_id,
                     cat_id,
                     it["schedule"],
                     it["name"],

@@ -13,18 +13,21 @@ from .excel_service import generate_budget_excel
 CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
 CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
 
-_dirty_flag = False
+_dirty_workspaces: set[int] = set()
 _last_daily_date = ""
 
 
-def mark_dirty():
-    global _dirty_flag
-    _dirty_flag = True
+def mark_dirty(workspace_id: int | None = None):
+    if workspace_id is not None:
+        _dirty_workspaces.add(workspace_id)
 
 
-def _get_drive_service():
+def _get_drive_service(workspace_id: int):
     conn = get_conn()
-    row = conn.execute("SELECT host_refresh_token, gdrive_folder_id FROM settings WHERE id = 1").fetchone()
+    row = conn.execute(
+        "SELECT title, host_refresh_token, gdrive_folder_id FROM workspaces WHERE id = ?",
+        (workspace_id,),
+    ).fetchone()
     conn.close()
     if not row or not row["host_refresh_token"]:
         return None, None
@@ -41,13 +44,13 @@ def _get_drive_service():
     folder_id = row["gdrive_folder_id"]
     if not folder_id:
         meta = {
-            "name": "우리의 결혼 준비 가계부_백업",
+            "name": f"{row['title'] or '우리의 결혼 준비 가계부'}_백업",
             "mimeType": "application/vnd.google-apps.folder",
         }
         folder = service.files().create(body=meta, fields="id").execute()
         folder_id = folder["id"]
         conn = get_conn()
-        conn.execute("UPDATE settings SET gdrive_folder_id = ? WHERE id = 1", (folder_id,))
+        conn.execute("UPDATE workspaces SET gdrive_folder_id = ? WHERE id = ?", (folder_id, workspace_id))
         conn.commit()
         conn.close()
 
@@ -65,13 +68,13 @@ def _upsert_file(service, folder_id: str, filename: str, media, mime_type: str):
         service.files().create(body=meta, media_body=media, fields="id").execute()
 
 
-def run_backup_sync(daily_snapshot: bool = False):
-    service, folder_id = _get_drive_service()
+def run_backup_sync(workspace_id: int, daily_snapshot: bool = False):
+    service, folder_id = _get_drive_service(workspace_id)
     if not service:
         return False
 
     # 1. SQLite 안전한 온라인 스냅샷 생성
-    snap_path = "/tmp/wedding_budget_snapshot.db"
+    snap_path = f"/tmp/wedding_budget_snapshot_{workspace_id}.db"
     src = sqlite3.connect(DB_PATH)
     dst = sqlite3.connect(snap_path)
     src.backup(dst)
@@ -87,7 +90,7 @@ def run_backup_sync(daily_snapshot: bool = False):
         "application/x-sqlite3",
     )
 
-    xlsx_bytes = generate_budget_excel()
+    xlsx_bytes = generate_budget_excel(workspace_id)
     _upsert_file(
         service,
         folder_id,
@@ -108,26 +111,34 @@ def run_backup_sync(daily_snapshot: bool = False):
         )
 
     conn = get_conn()
-    conn.execute("UPDATE settings SET last_backup_at = ? WHERE id = 1", (utc_now(),))
+    conn.execute("UPDATE workspaces SET last_backup_at = ? WHERE id = ?", (utc_now(), workspace_id))
     conn.commit()
     conn.close()
     return True
 
 
 async def backup_scheduler_loop():
-    global _dirty_flag, _last_daily_date
+    global _last_daily_date
     while True:
         await asyncio.sleep(300)  # 5분 주기 체크
         now = datetime.now()
         today_str = now.strftime("%Y-%m-%d")
         is_daily = (now.hour == 4 and _last_daily_date != today_str)
 
-        if _dirty_flag or is_daily:
+        target_ids = set(_dirty_workspaces)
+        if is_daily:
+            conn = get_conn()
+            rows = conn.execute("SELECT id FROM workspaces WHERE host_refresh_token != ''").fetchall()
+            conn.close()
+            target_ids.update(r["id"] for r in rows)
+
+        for ws_id in list(target_ids):
             try:
-                ok = await asyncio.to_thread(run_backup_sync, is_daily)
+                ok = await asyncio.to_thread(run_backup_sync, ws_id, is_daily)
                 if ok:
-                    _dirty_flag = False
-                    if is_daily:
-                        _last_daily_date = today_str
+                    _dirty_workspaces.discard(ws_id)
             except Exception as e:
-                print(f"[Backup Error] {e}")
+                print(f"[Backup Error ws={ws_id}] {e}")
+
+        if is_daily:
+            _last_daily_date = today_str

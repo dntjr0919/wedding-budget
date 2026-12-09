@@ -85,40 +85,37 @@ async def google_callback(request: Request, code: str, state: str = "member"):
 
     conn = get_conn()
     cur = conn.cursor()
-    member = cur.execute("SELECT * FROM members WHERE email = ?", (email,)).fetchone()
-
-    if not member:
-        conn.close()
-        return RedirectResponse("/?error=not_invited")
-
-    # 호스트가 Drive 권한 포함해 로그인한 경우 refresh_token 저장
-    if member["is_host"] and tokens.get("refresh_token"):
-        cur.execute(
-            "UPDATE settings SET host_refresh_token = ? WHERE id = 1",
-            (tokens["refresh_token"],),
-        )
-    elif member["is_host"] and state != "host":
-        # 호스트인데 아직 refresh_token이 없다면 자동으로 host 스코프 재인증 유도
-        row = cur.execute("SELECT host_refresh_token FROM settings WHERE id = 1").fetchone()
-        if not row["host_refresh_token"]:
-            conn.close()
-            return RedirectResponse("/auth/login?mode=host")
+    now = utc_now()
 
     cur.execute(
-        "UPDATE members SET name = ?, picture = ? WHERE email = ?",
-        (name, picture, email),
+        """
+        INSERT INTO users (email, name, picture, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(email) DO UPDATE SET
+            name = excluded.name,
+            picture = excluded.picture
+        """,
+        (email, name, picture, now),
     )
+
+    # 호스트가 Drive 권한 포함해 로그인한 경우 해당 소유 워크스페이스에 refresh_token 저장
+    if tokens.get("refresh_token"):
+        cur.execute(
+            "UPDATE workspaces SET host_refresh_token = ? WHERE owner_email = ?",
+            (tokens["refresh_token"], email),
+        )
+
     conn.commit()
     conn.close()
 
-    session_token = serializer.dumps({"email": email, "role": member["role"], "is_host": bool(member["is_host"])})
+    session_token = serializer.dumps({"email": email})
     resp = RedirectResponse("/")
     resp.set_cookie(
         key=COOKIE_NAME,
         value=session_token,
         max_age=SESSION_MAX_AGE,
         httponly=True,
-        secure=redirect_uri.startswith("https://"),  # HTTPS 환경(Vercel/kro.kr) 필수
+        secure=redirect_uri.startswith("https://"),
         samesite="lax",
     )
     return resp
@@ -131,7 +128,7 @@ def logout():
     return resp
 
 
-def get_current_user(request: Request) -> dict:
+def get_current_session_user(request: Request) -> dict:
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         raise HTTPException(status_code=401, detail="로그인이 필요합니다.")
@@ -140,9 +137,49 @@ def get_current_user(request: Request) -> dict:
     except BadSignature:
         raise HTTPException(status_code=401, detail="세션이 만료되었습니다.")
 
+    email = data.get("email", "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=401, detail="세션이 유효하지 않습니다.")
+
     conn = get_conn()
-    member = conn.execute("SELECT * FROM members WHERE email = ?", (data["email"],)).fetchone()
+    user_row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    if not user_row:
+        conn.close()
+        raise HTTPException(status_code=401, detail="사용자 정보를 찾을 수 없습니다.")
+
+    member_row = None
+    if user_row["workspace_id"]:
+        member_row = conn.execute(
+            "SELECT * FROM workspace_members WHERE workspace_id = ? AND user_email = ?",
+            (user_row["workspace_id"], email),
+        ).fetchone()
+    if not member_row:
+        member_row = conn.execute(
+            "SELECT * FROM workspace_members WHERE user_email = ? ORDER BY id ASC LIMIT 1",
+            (email,),
+        ).fetchone()
+        if member_row:
+            conn.execute(
+                "UPDATE users SET workspace_id = ? WHERE email = ?",
+                (member_row["workspace_id"], email),
+            )
+            conn.commit()
     conn.close()
-    if not member:
-        raise HTTPException(status_code=403, detail="초대되지 않은 계정입니다.")
-    return dict(member)
+
+    return {
+        "email": user_row["email"],
+        "name": user_row["name"] or email.split("@")[0],
+        "picture": user_row["picture"] or "",
+        "workspace_id": member_row["workspace_id"] if member_row else None,
+        "role": member_row["role"] if member_row else None,
+        "is_host": bool(member_row["is_host"]) if member_row else False,
+        "last_seen_at": member_row["last_seen_at"] if member_row else "1970-01-01T00:00:00+00:00",
+        "last_read_log_id": (member_row["last_read_log_id"] or 0) if member_row else 0,
+    }
+
+
+def get_current_user(request: Request) -> dict:
+    user = get_current_session_user(request)
+    if not user["workspace_id"]:
+        raise HTTPException(status_code=403, detail="워크스페이스 설정이 필요합니다.")
+    return user

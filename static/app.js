@@ -6,6 +6,7 @@
     categories: [],
     items: [],
     unreadCount: 0,
+    latestLogId: 0,
     unreadChatCount: 0,
     latestChatAt: '',
     recentLogs: [],
@@ -153,11 +154,21 @@
 
     const data = await res.json();
     state.me = data.me;
+    if (data.needs_onboarding) {
+      document.getElementById('login-view').classList.add('hidden');
+      document.getElementById('app-view').classList.add('hidden');
+      document.getElementById('onb-user-email').textContent = data.me.email || '';
+      document.getElementById('onboarding-view').classList.remove('hidden');
+      if (window.lucide) lucide.createIcons();
+      return;
+    }
+
     state.settings = data.settings;
     state.members = data.members;
     state.categories = data.categories;
     state.items = data.items;
-    state.unreadCount = data.unread_count;
+    state.unreadCount = data.unread_notif_count ?? data.unread_count ?? 0;
+    state.latestLogId = data.latest_log_id ?? (data.sync_state && data.sync_state.latest_log_id) ?? 0;
     state.unreadChatCount = data.unread_chat_count || 0;
     state.latestChatAt = data.latest_chat_at || '';
     state.recentLogs = data.recent_logs;
@@ -166,6 +177,7 @@
     }
 
     document.getElementById('login-view').classList.add('hidden');
+    document.getElementById('onboarding-view').classList.add('hidden');
     document.getElementById('app-view').classList.remove('hidden');
     renderAll();
 
@@ -207,7 +219,9 @@
 
     // 알림 배지
     const badge = document.getElementById('unread-badge');
-    if (unreadCount > 0) {
+    const localReadLogId = Number(localStorage.getItem(getLocalReadLogKey()) || 0);
+    const showNotifBadge = unreadCount > 0 && (state.latestLogId === 0 || localReadLogId < state.latestLogId);
+    if (showNotifBadge) {
       badge.textContent = unreadCount > 99 ? '99+' : unreadCount;
       badge.classList.remove('hidden');
     } else {
@@ -1134,14 +1148,35 @@
     }
   });
 
+  function getLocalReadLogKey() {
+    return state.me && state.me.workspace_id ? `wb_last_read_log_${state.me.workspace_id}` : 'wb_last_read_log';
+  }
+
+  function markNotificationsAsRead() {
+    const badge = document.getElementById('unread-badge');
+    if (badge) badge.classList.add('hidden');
+    state.unreadCount = 0;
+
+    const targetId = Math.max(state.latestLogId || 0, (state.me && state.me.last_read_log_id) || 0);
+    if (state.me) state.me.last_read_log_id = targetId;
+    localStorage.setItem(getLocalReadLogKey(), String(targetId));
+
+    fetch('/api/notifications/read', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ last_read_log_id: targetId }),
+    }).catch(() => {});
+  }
+
   document.getElementById('btn-notifications').addEventListener('click', async () => {
     const listEl = document.getElementById('notif-list');
+    const effectiveReadLogId = Math.max((state.me && state.me.last_read_log_id) || 0, Number(localStorage.getItem(getLocalReadLogKey()) || 0));
     if (!state.recentLogs.length) {
       listEl.innerHTML = `<div class="py-12 text-center text-xs text-muted">최근 변경 내역이 없습니다.</div>`;
     } else {
       listEl.innerHTML = state.recentLogs.map((log) => {
         const isPartner = log.actor_role !== state.me.role;
-        const isUnread = isPartner && log.created_at > state.me.last_seen_at;
+        const isUnread = isPartner && log.id > effectiveReadLogId;
         const roleName = log.actor_role === 'groom' ? state.settings.groom_label : state.settings.bride_label;
         const timeStr = new Date(log.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
         const clickable = (log.target_type === 'ITEM' && log.target_id) || log.target_type === 'CHAT';
@@ -1161,6 +1196,7 @@
       }).join('');
       listEl.querySelectorAll('[data-target-type]').forEach((el) => {
         el.addEventListener('click', () => {
+          markNotificationsAsRead();
           const targetType = el.dataset.targetType;
           const targetId = Number(el.dataset.targetId || 0);
           const actionType = el.dataset.actionType;
@@ -1174,6 +1210,7 @@
     }
     document.getElementById('drawer-backdrop').classList.remove('hidden');
     document.getElementById('notif-drawer').classList.remove('hidden');
+    markNotificationsAsRead();
     await refreshPushUI();
     if (isPushSupported() && Notification.permission === 'default') {
       const ok = await enableWebPush();
@@ -1219,6 +1256,9 @@
   });
 
   document.getElementById('btn-manage').addEventListener('click', () => {
+    const codeEl = document.getElementById('workspace-invite-code');
+    if (codeEl) codeEl.textContent = (state.settings && state.settings.invite_code) || '-';
+
     const mList = document.getElementById('member-list');
     mList.innerHTML = state.members.map((m) => {
       const rLabel = m.role === 'groom' ? state.settings.groom_label : state.settings.bride_label;
@@ -1254,6 +1294,60 @@
     }
 
     openModal('manage-modal');
+  });
+
+  const btnCopyCode = document.getElementById('btn-copy-invite-code');
+  if (btnCopyCode) {
+    btnCopyCode.addEventListener('click', async () => {
+      const code = (state.settings && state.settings.invite_code) || '';
+      if (!code) return;
+      try {
+        await navigator.clipboard.writeText(code);
+        showToast(`초대 코드 [${code}]가 복사되었습니다.`);
+      } catch (e) {
+        showToast(`초대 코드: ${code}`);
+      }
+    });
+  }
+
+  document.getElementById('form-create-workspace').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await fetch('/api/workspaces', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: document.getElementById('onb-title').value.trim() || '우리의 결혼 준비 가계부',
+        wedding_date: document.getElementById('onb-wedding-date').value,
+        role: document.getElementById('onb-create-role').value,
+        target_budget: Number(document.getElementById('onb-target-budget').value || 0),
+      }),
+    });
+    if (res.ok) {
+      await loadBootstrap();
+      showToast('새 가계부 공간이 생성되었습니다!');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.detail || '가계부 생성에 실패했습니다.');
+    }
+  });
+
+  document.getElementById('form-join-workspace').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const res = await fetch('/api/workspaces/join', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        invite_code: document.getElementById('onb-invite-code').value.trim(),
+        role: document.getElementById('onb-join-role').value,
+      }),
+    });
+    if (res.ok) {
+      await loadBootstrap();
+      showToast('파트너 가계부에 합류했습니다!');
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.detail || '초대 코드를 확인해 주세요.');
+    }
   });
 
   document.getElementById('invite-form').addEventListener('submit', async (e) => {

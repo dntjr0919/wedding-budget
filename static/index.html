@@ -104,8 +104,8 @@
       </div>
       <h1 class="text-2xl font-bold tracking-tight text-ink">우리의 결혼 준비 가계부</h1>
       <p class="text-sm text-muted mt-2 leading-relaxed">
-        초대된 신랑·신부 전용 공간입니다.<br />
-        Google 계정으로 로그인하여 예산과 일정을 함께 관리하세요.
+        Google 계정으로 로그인하여 우리만의 가계부를 만들거나<br />
+        파트너의 초대 코드로 함께 예산을 관리하세요.
       </p>
 
       <div id="login-error-banner" class="hidden mt-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 text-left">
@@ -127,6 +127,97 @@
       <p class="text-[11px] text-muted mt-5">
         * 항목을 1초 이상 꾹 누르면 바로 댓글을 남길 수 있습니다.
       </p>
+    </div>
+  </div>
+
+  <!-- ==================== 1-1. 온보딩 화면 (워크스페이스 미소속 시 노출) ==================== -->
+  <div id="onboarding-view" class="hidden fixed inset-0 z-50 bg-ivory overflow-y-auto flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl bg-card border border-line rounded-2xl p-6 sm:p-8 shadow-sm space-y-6">
+      <div class="flex items-start justify-between gap-3 border-b border-line pb-4">
+        <div>
+          <h2 class="text-xl font-bold text-ink">결혼 준비 가계부 시작하기</h2>
+          <p class="text-xs text-muted mt-1">
+            <span id="onb-user-email" class="font-semibold text-sage-ink"></span> 계정으로 로그인되었습니다.
+          </p>
+        </div>
+        <form action="/auth/logout" method="post">
+          <button type="submit" class="text-xs text-muted hover:text-red-600 underline shrink-0">로그아웃</button>
+        </form>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+        <!-- 1. 새 가계부 만들기 -->
+        <form id="form-create-workspace" class="p-4 rounded-2xl bg-subtle border border-line space-y-3 flex flex-col justify-between">
+          <div class="space-y-3">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded-xl bg-sage text-white flex items-center justify-center shrink-0">
+                <i data-lucide="sparkles" class="w-4 h-4"></i>
+              </div>
+              <div>
+                <div class="text-sm font-bold text-ink">새 가계부 만들기</div>
+                <div class="text-[11px] text-muted">기본 카테고리로 바로 시작</div>
+              </div>
+            </div>
+            <div>
+              <label class="block text-muted font-medium mb-1">가계부 제목</label>
+              <input id="onb-title" type="text" value="우리의 결혼 준비 가계부" required
+                     class="w-full px-3 py-2 rounded-xl border border-line bg-card outline-none focus:border-sage" />
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="block text-muted font-medium mb-1">예식일</label>
+                <input id="onb-wedding-date" type="date" value="2027-05-15" required
+                       class="w-full px-2.5 py-2 rounded-xl border border-line bg-card outline-none focus:border-sage" />
+              </div>
+              <div>
+                <label class="block text-muted font-medium mb-1">내 역할</label>
+                <select id="onb-create-role" class="w-full px-2.5 py-2 rounded-xl border border-line bg-card outline-none focus:border-sage">
+                  <option value="groom">신랑</option>
+                  <option value="bride">신부</option>
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="block text-muted font-medium mb-1">목표 총 예산 (원, 선택)</label>
+              <input id="onb-target-budget" type="number" step="100000" value="0"
+                     class="w-full px-3 py-2 rounded-xl border border-line bg-card text-right tabular-nums outline-none focus:border-sage" />
+            </div>
+          </div>
+          <button type="submit" class="w-full py-2.5 rounded-xl bg-sage hover:bg-sage-dark text-white font-semibold transition">
+            새 가계부 시작하기
+          </button>
+        </form>
+
+        <!-- 2. 초대 코드로 합류하기 -->
+        <form id="form-join-workspace" class="p-4 rounded-2xl bg-ivory border border-line space-y-3 flex flex-col justify-between">
+          <div class="space-y-3">
+            <div class="flex items-center gap-2">
+              <div class="w-8 h-8 rounded-xl bg-sage-light text-sage-ink flex items-center justify-center shrink-0">
+                <i data-lucide="key-round" class="w-4 h-4"></i>
+              </div>
+              <div>
+                <div class="text-sm font-bold text-ink">초대 코드로 합류하기</div>
+                <div class="text-[11px] text-muted">파트너가 만든 가계부에 참여</div>
+              </div>
+            </div>
+            <div>
+              <label class="block text-muted font-medium mb-1">초대 코드 (8자리)</label>
+              <input id="onb-invite-code" type="text" placeholder="예: A7K9M2P4" required
+                     class="w-full px-3 py-2 rounded-xl border border-line bg-card uppercase tracking-widest font-semibold outline-none focus:border-sage" />
+            </div>
+            <div>
+              <label class="block text-muted font-medium mb-1">내 역할</label>
+              <select id="onb-join-role" class="w-full px-3 py-2 rounded-xl border border-line bg-card outline-none focus:border-sage">
+                <option value="bride">신부</option>
+                <option value="groom">신랑</option>
+              </select>
+            </div>
+          </div>
+          <button type="submit" class="w-full py-2.5 rounded-xl border border-sage text-sage-ink bg-sage-light hover:opacity-90 font-semibold transition">
+            가계부 합류하기
+          </button>
+        </form>
+      </div>
     </div>
   </div>
 
@@ -563,6 +654,18 @@
         <h3 class="text-base font-bold">멤버 관리 및 Drive 자동 백업</h3>
         <button type="button" onclick="closeModal('manage-modal')" class="text-muted hover:text-ink">
           <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- 초대 코드 공유 -->
+      <div class="p-3.5 rounded-xl bg-sage-light/60 border border-sage/20 flex items-center justify-between gap-2">
+        <div>
+          <div class="font-semibold text-sage-ink">파트너 초대 코드</div>
+          <div id="workspace-invite-code" class="text-sm font-bold tracking-widest text-ink mt-0.5">-</div>
+        </div>
+        <button id="btn-copy-invite-code" type="button"
+                class="shrink-0 px-3 py-1.5 rounded-lg bg-card border border-line hover:bg-subtle font-semibold text-ink">
+          코드 복사
         </button>
       </div>
 
