@@ -218,14 +218,23 @@
     const meBadge = document.getElementById('me-badge');
     meBadge.textContent = `${roleLabel} (${me.name || me.email})`;
 
-    // D-Day 계산
+    // D-Day 계산 및 서브타이틀 표시
+    const dateTextEl = document.getElementById('wedding-date-text');
+    const ddayBadgeEl = document.getElementById('dday-badge');
     if (settings.wedding_date) {
       const today = new Date();
       today.setHours(0, 0, 0, 0);
       const wDate = new Date(settings.wedding_date + 'T00:00:00');
       const diff = Math.round((wDate - today) / (1000 * 60 * 60 * 24));
       const dText = diff > 0 ? `D-${diff}` : diff === 0 ? 'D-Day!' : `D+${Math.abs(diff)}`;
-      document.getElementById('dday-text').textContent = `${settings.wedding_date} (${dText})`;
+      if (dateTextEl) dateTextEl.textContent = settings.wedding_date.replace(/-/g, '. ');
+      if (ddayBadgeEl) {
+        ddayBadgeEl.textContent = dText;
+        ddayBadgeEl.classList.remove('hidden');
+      }
+    } else {
+      if (dateTextEl) dateTextEl.textContent = '예식일 설정하기';
+      if (ddayBadgeEl) ddayBadgeEl.classList.add('hidden');
     }
 
     // 알림 배지

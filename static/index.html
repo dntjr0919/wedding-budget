@@ -119,9 +119,6 @@
           <span>Google 계정으로 시작하기</span>
         </a>
       </div>
-      <p class="text-[11px] text-muted mt-5">
-        * 항목을 1초 이상 꾹 누르면 바로 댓글을 남길 수 있습니다.
-      </p>
     </div>
   </div>
 
@@ -221,25 +218,25 @@
 
     <!-- 상단 헤더 -->
     <header class="sticky top-0 z-30 bg-card/95 backdrop-blur border-b border-line">
-      <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 sm:py-0 sm:h-16 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-        <!-- 1행(모바일 2단: 제목 + D-Day 배지) -->
-        <div class="flex flex-col items-start sm:flex-row sm:items-center sm:justify-start gap-1.5 sm:gap-2.5 min-w-0">
+      <div class="max-w-[1440px] mx-auto px-4 sm:px-6 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+        <!-- 좌측: 가계부 제목 + 예식일/D-Day 서브타이틀 -->
+        <div class="flex flex-col items-start gap-0.5 min-w-0">
           <button id="workspace-title-btn" type="button" title="클릭하여 가계부 제목 수정"
-                  class="group flex items-center gap-1.5 min-w-0 max-w-full cursor-pointer text-left hover:text-sage transition">
-            <h1 id="workspace-title" class="text-base sm:text-lg font-bold tracking-tight leading-snug line-clamp-2 sm:line-clamp-none sm:truncate">우리의 결혼 준비 가계부</h1>
+                  class="group flex items-center gap-1.5 min-w-0 max-w-full cursor-pointer text-left transition">
+            <h1 id="workspace-title" class="text-lg sm:text-xl font-bold tracking-tight text-[#3B282E] group-hover:text-sage leading-snug line-clamp-2 sm:line-clamp-none sm:truncate transition">우리의 결혼 준비 가계부</h1>
             <i data-lucide="pencil" class="w-3.5 h-3.5 text-muted/60 group-hover:text-sage shrink-0 transition"></i>
           </button>
           <input id="workspace-title-input" type="text" maxlength="60"
-                 class="hidden text-base sm:text-lg font-bold tracking-tight bg-ivory border border-sage rounded-lg px-2 py-0.5 outline-none focus:ring-2 focus:ring-sage/20 min-w-[150px] max-w-[260px]" />
-          <button id="btn-dday" type="button"
-                  class="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-gold-light text-gold-ink border border-gold/30 hover:opacity-90 transition">
-            <i data-lucide="calendar-heart" class="w-3.5 h-3.5"></i>
-            <span id="dday-text">D-Day 설정</span>
+                 class="hidden text-lg sm:text-xl font-bold tracking-tight text-[#3B282E] bg-ivory border border-sage rounded-lg px-2 py-0.5 outline-none focus:ring-2 focus:ring-sage/20 min-w-[180px] max-w-[300px]" />
+          <button id="btn-dday" type="button" title="클릭하여 예식일 및 목표 예산 설정"
+                  class="inline-flex items-center gap-1.5 text-xs text-muted hover:text-ink transition cursor-pointer">
+            <span id="wedding-date-text" class="tabular-nums font-medium">예식일 설정하기</span>
+            <span id="dday-badge" class="hidden bg-[#FCE7ED] text-[#C45670] text-xs font-semibold px-2 py-0.5 rounded-full tabular-nums"></span>
           </button>
         </div>
 
-        <!-- 2행(모바일): 액션 버튼들 -->
-        <div class="flex items-center gap-1.5 sm:gap-2 overflow-x-auto sm:overflow-visible pb-0.5 sm:pb-0">
+        <!-- 우측: 사용자 배지 & 액션 버튼들 -->
+        <div class="flex items-center gap-1.5 sm:gap-2 overflow-x-auto sm:overflow-visible pb-0.5 sm:pb-0 shrink-0">
           <!-- 현재 접속 역할 배지 (데스크톱 전용) -->
           <span id="me-badge" class="hidden md:inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-subtle text-xs font-medium text-muted border border-line"></span>
 
