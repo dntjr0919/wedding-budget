@@ -26,39 +26,41 @@
 
   // ==================== 초기 데이터 로드 ====================
   async function loadBootstrap() {
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('error') === 'not_invited') {
-      document.getElementById('login-error-banner').classList.remove('hidden');
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('error') === 'not_invited') {
+    document.getElementById('login-error-banner').classList.remove('hidden');
+  }
+
+  try {
+    const res = await fetch('/api/bootstrap', { cache: 'no-store' });
+    if (!res.ok) {
+      document.getElementById('login-view').classList.remove('hidden');
+      if (res.status >= 500) {
+        const banner = document.getElementById('login-error-banner');
+        banner.textContent = `백엔드 서버 연결 오류 (${res.status}): 오라클 서버 상태를 확인하세요.`;
+        banner.classList.remove('hidden');
+      }
+      if (window.lucide) lucide.createIcons();
+      return;
     }
 
-    try {
-      const res = await fetch('/api/bootstrap');
-      if (!res.ok) {
-  document.getElementById('login-view').classList.remove('hidden');
-  if (res.status >= 500) {
-    const banner = document.getElementById('login-error-banner');
-    banner.textContent = `백엔드 서버 연결 오류 (${res.status}): 오라클 서버 또는 vercel.json 설정을 확인하세요.`;
-    banner.classList.remove('hidden');
+    const data = await res.json();
+    state.me = data.me;
+    state.settings = data.settings;
+    state.members = data.members;
+    state.categories = data.categories;
+    state.items = data.items;
+    state.unreadCount = data.unread_count;
+    state.recentLogs = data.recent_logs;
+
+    document.getElementById('login-view').classList.add('hidden');
+    document.getElementById('app-view').classList.remove('hidden');
+    renderAll();
+  } catch (e) {
+    document.getElementById('login-view').classList.remove('hidden');
+    if (window.lucide) lucide.createIcons();
   }
-  lucide.createIcons();
-  return;
 }
-      const data = await res.json();
-      state.me = data.me;
-      state.settings = data.settings;
-      state.members = data.members;
-      state.categories = data.categories;
-      state.items = data.items;
-      state.unreadCount = data.unread_count;
-      state.recentLogs = data.recent_logs;
-
-      document.getElementById('login-view').classList.add('hidden');
-      document.getElementById('app-view').classList.remove('hidden');
-      renderAll();
-    } catch (e) {
-      showToast('서버 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.');
-    }
-  }
 
   function renderAll() {
     renderHeader();
