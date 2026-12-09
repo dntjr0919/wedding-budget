@@ -33,11 +33,16 @@
 
     try {
       const res = await fetch('/api/bootstrap');
-      if (res.status === 401 || res.status === 403) {
-        document.getElementById('login-view').classList.remove('hidden');
-        lucide.createIcons();
-        return;
-      }
+      if (!res.ok) {
+  document.getElementById('login-view').classList.remove('hidden');
+  if (res.status >= 500) {
+    const banner = document.getElementById('login-error-banner');
+    banner.textContent = `백엔드 서버 연결 오류 (${res.status}): 오라클 서버 또는 vercel.json 설정을 확인하세요.`;
+    banner.classList.remove('hidden');
+  }
+  lucide.createIcons();
+  return;
+}
       const data = await res.json();
       state.me = data.me;
       state.settings = data.settings;
