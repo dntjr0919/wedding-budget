@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>우리의 결혼 준비 가계부</title>
   <link rel="manifest" href="/manifest.json" />
-  <meta name="theme-color" content="#5B7B6A" />
+  <meta name="theme-color" content="#FFF9FA" />
   <link rel="apple-touch-icon" href="/icon-512.png" />
   <link rel="icon" href="/icon-192.png" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" />
@@ -20,23 +20,23 @@
             sans: ['Pretendard', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
           },
           colors: {
-            ivory: '#FAF9F6',
+            ivory: '#FFF9FA',
             card: '#FFFFFF',
-            subtle: '#F5F3EE',
-            container: '#EFECE5',
-            line: '#E8E5DF',
-            ink: '#1F2937',
-            muted: '#5E5F5D',
+            subtle: '#FFF1F4',
+            container: '#FCE7EB',
+            line: '#F5D0D8',
+            ink: '#3B282E',
+            muted: '#7D5A65',
             sage: {
-              DEFAULT: '#5B7B6A',
-              dark: '#476354',
-              light: '#E8F0EB',
-              ink: '#173628',
+              DEFAULT: '#D96B84',
+              dark: '#C45670',
+              light: '#FCE7ED',
+              ink: '#9F3A52',
             },
             gold: {
-              DEFAULT: '#C59B6D',
-              light: '#F7EFE4',
-              ink: '#462A06',
+              DEFAULT: '#C97A8E',
+              light: '#FCE7ED',
+              ink: '#9F3A52',
             },
           },
         },
@@ -45,8 +45,8 @@
   </script>
   <style>
     body {
-      background-color: #FAF9F6;
-      color: #1F2937;
+      background-color: #FFF9FA;
+      color: #3B282E;
       font-feature-settings: "tnum";
       font-variant-numeric: tabular-nums;
       -webkit-tap-highlight-color: transparent;
@@ -61,7 +61,7 @@
       touch-action: pan-y;
     }
     .long-press-target.pressing {
-      background-color: #F7EFE4 !important;
+      background-color: #FCE7ED !important;
       transition: background-color 0.8s ease;
     }
     /* 인라인 입력 스타일 */
@@ -74,14 +74,14 @@
       transition: all 0.15s;
     }
     .cell-input:hover {
-      border-color: #E8E5DF;
-      background: #FAF9F6;
+      border-color: #F5D0D8;
+      background: #FFF9FA;
     }
     .cell-input:focus {
       outline: none;
-      border-color: #5B7B6A;
+      border-color: #D96B84;
       background: #FFFFFF;
-      box-shadow: 0 0 0 2px rgba(91, 123, 106, 0.15);
+      box-shadow: 0 0 0 2px rgba(217, 107, 132, 0.18);
     }
     /* 스크롤바 정돈 */
     ::-webkit-scrollbar {
@@ -89,7 +89,7 @@
       height: 6px;
     }
     ::-webkit-scrollbar-thumb {
-      background: #D6D2C9;
+      background: #F5D0D8;
       border-radius: 9999px;
     }
   </style>
@@ -631,6 +631,6 @@
   <!-- 토스트 알림 -->
   <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-ink text-white text-xs font-medium shadow-lg transition"></div>
 
-  <script src="/app.js?v=5"></script>
+  <script src="/app.js?v=9"></script>
 </body>
 </html>

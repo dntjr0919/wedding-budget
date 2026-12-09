@@ -1,5 +1,5 @@
-const CACHE_NAME = 'wedding-budget-v5';
-const APP_SHELL = ['/', '/manifest.json', '/icon-512.png', '/app.js?v=5'];
+const CACHE_NAME = 'wedding-budget-v9';
+const APP_SHELL = ['/', '/manifest.json', '/icon-512.png', '/badge-96.png', '/app.js?v=9'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -54,12 +54,19 @@ self.addEventListener('push', (event) => {
     }
   }
   event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: '/icon-512.png',
-      badge: '/icon-512.png',
-      data: { url: data.url || '/' },
-    })
+    Promise.all([
+      self.registration.showNotification(data.title, {
+        body: data.body,
+        icon: '/icon-512.png',
+        badge: '/badge-96.png',
+        data: { url: data.url || '/' },
+      }),
+      clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+        windowClients.forEach((client) => {
+          client.postMessage({ type: 'PUSH_RECEIVED' });
+        });
+      }),
+    ])
   );
 });
 
@@ -67,10 +74,12 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || '/';
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windowClients) => {
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windowClients) => {
       for (const client of windowClients) {
         if (client.url.includes(self.location.origin) && 'focus' in client) {
-          return client.focus();
+          await client.focus();
+          client.postMessage({ type: 'NAVIGATE_TARGET', url: targetUrl });
+          return;
         }
       }
       if (clients.openWindow) {

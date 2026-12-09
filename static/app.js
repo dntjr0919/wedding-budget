@@ -15,6 +15,40 @@
 
   const fmtWon = (n) => '₩' + (Number(n) || 0).toLocaleString('ko-KR');
 
+  const FIELD_LABELS = {
+    category_id: '구분',
+    schedule: '스케줄',
+    name: '항목',
+    vendor: '업체',
+    budget: '예산(예상)',
+    expected_budget: '예산(예상)',
+    deposit: '예약금',
+    interim: '중도금',
+    interim_payment: '중도금',
+    middle_payment: '중도금',
+    balance: '최종잔금',
+    final_payment: '최종잔금',
+    groom_amount: '신랑',
+    bride_amount: '신부',
+    joint_amount: '공동',
+    shared_amount: '공동',
+    paid_amount: '실제 쓴금액',
+    actual_spent: '실제 쓴금액',
+    payment_method: '결제수단',
+    status: '진행상황',
+    memo: '자세히(메모)',
+    sort_order: '정렬순서',
+    updated_by: '수정자',
+    updated_at: '수정일시',
+  };
+
+  function formatLogSummary(summary) {
+    if (!summary) return '';
+    return String(summary).replace(/\b([a-z_]+)\s*:/g, (match, key) => {
+      return FIELD_LABELS[key] ? `${FIELD_LABELS[key]}:` : match;
+    });
+  }
+
   function showToast(msg, duration = 2800) {
     const el = document.getElementById('toast');
     el.textContent = msg;
@@ -23,7 +57,78 @@
     el._timer = setTimeout(() => el.classList.add('hidden'), duration);
   }
 
-  window.closeModal = (id) => document.getElementById(id).classList.add('hidden');
+  let lastSyncSignature = '';
+  let pendingSync = false;
+  let syncTimer = null;
+  let isSyncChecking = false;
+
+  function isUserEditing() {
+    const ids = ['detail-drawer', 'settings-modal', 'manage-modal', 'item-modal'];
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (el && !el.classList.contains('hidden')) return true;
+    }
+    const active = document.activeElement;
+    if (active && active.closest('#budget-container') && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName)) {
+      return true;
+    }
+    return false;
+  }
+
+  async function syncNow() {
+    const sx = window.scrollX;
+    const sy = window.scrollY;
+    await loadBootstrap();
+    window.scrollTo(sx, sy);
+    const chatDrawer = document.getElementById('chat-drawer');
+    if (chatDrawer && !chatDrawer.classList.contains('hidden')) {
+      await loadChatMessages(false);
+    }
+  }
+
+  function flushPendingSync() {
+    if (pendingSync && !isUserEditing()) {
+      pendingSync = false;
+      syncNow();
+    }
+  }
+
+  async function checkSyncState() {
+    if (!state.me || document.visibilityState !== 'visible' || isSyncChecking) return;
+    isSyncChecking = true;
+    try {
+      const res = await fetch('/api/sync-state', { cache: 'no-store' });
+      if (!res.ok) return;
+      const d = await res.json();
+      const sig = `${d.latest_log_id}|${d.latest_chat_id}|${d.latest_item_ts}`;
+      if (!lastSyncSignature) {
+        lastSyncSignature = sig;
+        return;
+      }
+      if (sig !== lastSyncSignature) {
+        if (isUserEditing()) {
+          pendingSync = true;
+        } else {
+          lastSyncSignature = sig;
+          pendingSync = false;
+          await syncNow();
+        }
+      }
+    } catch (e) {
+    } finally {
+      isSyncChecking = false;
+    }
+  }
+
+  function startAutoSync() {
+    if (syncTimer) return;
+    syncTimer = setInterval(checkSyncState, 4000);
+  }
+
+  window.closeModal = (id) => {
+    document.getElementById(id).classList.add('hidden');
+    flushPendingSync();
+  };
   window.openModal = (id) => document.getElementById(id).classList.remove('hidden');
 
   // ==================== 초기 데이터 로드 ====================
@@ -56,10 +161,19 @@
     state.unreadChatCount = data.unread_chat_count || 0;
     state.latestChatAt = data.latest_chat_at || '';
     state.recentLogs = data.recent_logs;
+    if (data.sync_state) {
+      lastSyncSignature = `${data.sync_state.latest_log_id}|${data.sync_state.latest_chat_id}|${data.sync_state.latest_item_ts}`;
+    }
 
     document.getElementById('login-view').classList.add('hidden');
     document.getElementById('app-view').classList.remove('hidden');
     renderAll();
+
+    if (window.location.search && (new URLSearchParams(window.location.search).has('item_id') || new URLSearchParams(window.location.search).has('chat'))) {
+      const targetUrl = window.location.href;
+      window.history.replaceState({}, '', '/');
+      await handleUrlTarget(targetUrl);
+    }
   } catch (e) {
     document.getElementById('login-view').classList.remove('hidden');
     if (window.lucide) lucide.createIcons();
@@ -187,9 +301,9 @@
 
   function statusBadgeClass(st) {
     switch (st) {
-      case '완납': return 'bg-sage-light text-sage-ink border-sage/30';
-      case '예약완료': return 'bg-gold-light text-gold-ink border-gold/30';
-      case '상담중': return 'bg-blue-50 text-blue-800 border-blue-200';
+      case '완납': return 'bg-emerald-50 text-emerald-800 border-emerald-200';
+      case '예약완료': return 'bg-sage-light text-sage-ink border-sage/30';
+      case '상담중': return 'bg-sky-50 text-sky-800 border-sky-200';
       default: return 'bg-subtle text-muted border-line';
     }
   }
@@ -440,6 +554,7 @@
         const val = e.target.type === 'number' ? Number(e.target.value || 0) : e.target.value;
         await patchItem(itemId, { [field]: val });
       });
+      el.addEventListener('blur', () => setTimeout(flushPendingSync, 50));
     });
 
     // 2. 버튼 액션 (상세 편집 / 댓글)
@@ -705,6 +820,7 @@
       clearInterval(chatPollTimer);
       chatPollTimer = null;
     }
+    flushPendingSync();
   }
   document.getElementById('drawer-close').addEventListener('click', closeDrawers);
   document.getElementById('notif-close').addEventListener('click', closeDrawers);
@@ -754,14 +870,75 @@
     }
   }
 
-  document.getElementById('btn-chat').addEventListener('click', async () => {
+  async function openChatDrawer() {
     closeDrawers();
     document.getElementById('drawer-backdrop').classList.remove('hidden');
     document.getElementById('chat-drawer').classList.remove('hidden');
     await loadChatMessages(true);
     chatPollTimer = setInterval(() => loadChatMessages(false), 5000);
     setTimeout(() => document.getElementById('chat-input').focus(), 100);
-  });
+  }
+
+  document.getElementById('btn-chat').addEventListener('click', openChatDrawer);
+
+  async function focusNotificationTarget({ itemId = null, openComments = false, openChat = false } = {}) {
+    closeDrawers();
+    closeModal('comment-modal');
+
+    if (openChat) {
+      await openChatDrawer();
+      return;
+    }
+
+    if (!itemId) return;
+    const exists = state.items.some((i) => i.id === itemId);
+    if (!exists) {
+      showToast('삭제되었거나 찾을 수 없는 항목입니다.');
+      return;
+    }
+
+    const isVisible = getFilteredItems().some((i) => i.id === itemId);
+    if (!isVisible) {
+      document.getElementById('filter-search').value = '';
+      document.getElementById('filter-category').value = '';
+      document.getElementById('filter-status').value = '';
+      document.getElementById('filter-unread').checked = false;
+      renderBudgetList();
+      lucide.createIcons();
+    }
+
+    const candidates = Array.from(document.querySelectorAll(`[data-item-id="${itemId}"]`));
+    const targetEl = candidates.find((el) => el.offsetParent !== null) || candidates[0];
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      targetEl.classList.add('ring-2', 'ring-sage', 'bg-sage-light/80', 'transition');
+      clearTimeout(targetEl._highlightTimer);
+      targetEl._highlightTimer = setTimeout(() => {
+        targetEl.classList.remove('ring-2', 'ring-sage', 'bg-sage-light/80');
+      }, 2500);
+    }
+
+    if (openComments) {
+      await openCommentModal(itemId);
+    }
+  }
+
+  async function handleUrlTarget(urlStr) {
+    try {
+      const parsed = new URL(urlStr, window.location.origin);
+      const params = parsed.searchParams;
+      if (params.get('chat') === '1') {
+        await focusNotificationTarget({ openChat: true });
+        return;
+      }
+      const rawItemId = params.get('item_id');
+      if (rawItemId) {
+        const itemId = Number(rawItemId);
+        const openComments = params.get('open') === 'comments';
+        await focusNotificationTarget({ itemId, openComments });
+      }
+    } catch (e) {}
+  }
 
   document.getElementById('chat-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -967,19 +1144,33 @@
         const isUnread = isPartner && log.created_at > state.me.last_seen_at;
         const roleName = log.actor_role === 'groom' ? state.settings.groom_label : state.settings.bride_label;
         const timeStr = new Date(log.created_at).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+        const clickable = (log.target_type === 'ITEM' && log.target_id) || log.target_type === 'CHAT';
         return `
-          <div class="p-3 rounded-xl ${isUnread ? 'bg-red-50/60' : ''} flex items-start gap-2.5">
+          <div ${clickable ? `data-target-type="${log.target_type}" data-target-id="${log.target_id || ''}" data-action-type="${log.action_type || ''}"` : ''}
+               class="p-3 rounded-xl ${isUnread ? 'bg-red-50/60' : ''} ${clickable ? 'cursor-pointer hover:bg-subtle/80 transition' : ''} flex items-start gap-2.5">
             ${isUnread ? '<span class="w-2 h-2 rounded-full bg-red-600 mt-1.5 shrink-0"></span>' : '<span class="w-2 h-2 mt-1.5 shrink-0"></span>'}
             <div class="min-w-0 flex-1 text-xs">
               <div class="flex items-center justify-between text-[11px] text-muted">
                 <span class="font-semibold text-ink">${roleName}</span>
                 <span>${timeStr}</span>
               </div>
-              <p class="text-ink mt-0.5 leading-snug break-words">${escapeHtml(log.summary)}</p>
+              <p class="text-ink mt-0.5 leading-snug break-words">${escapeHtml(formatLogSummary(log.summary))}</p>
             </div>
           </div>
         `;
       }).join('');
+      listEl.querySelectorAll('[data-target-type]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const targetType = el.dataset.targetType;
+          const targetId = Number(el.dataset.targetId || 0);
+          const actionType = el.dataset.actionType;
+          if (targetType === 'CHAT') {
+            focusNotificationTarget({ openChat: true });
+          } else if (targetType === 'ITEM' && targetId) {
+            focusNotificationTarget({ itemId: targetId, openComments: actionType === 'COMMENT' });
+          }
+        });
+      });
     }
     document.getElementById('drawer-backdrop').classList.remove('hidden');
     document.getElementById('notif-drawer').classList.remove('hidden');
@@ -1165,8 +1356,30 @@
 
   // ==================== PWA 서비스 워커 및 설치 프롬프트 ====================
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('/sw.js').then((reg) => {
+      reg.update().catch(() => {});
+    }).catch(() => {});
+
+    navigator.serviceWorker.addEventListener('message', async (event) => {
+      if (!event.data) return;
+      if (event.data.type === 'NAVIGATE_TARGET' && event.data.url) {
+        await loadBootstrap();
+        await handleUrlTarget(event.data.url);
+      } else if (event.data.type === 'PUSH_RECEIVED') {
+        if (isUserEditing()) {
+          pendingSync = true;
+        } else {
+          await syncNow();
+        }
+      }
+    });
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      checkSyncState();
+    }
+  });
 
   let deferredInstallPrompt = null;
   const btnInstall = document.getElementById('btn-pwa-install');
@@ -1196,5 +1409,5 @@
   });
 
   // 앱 시작
-  loadBootstrap();
+  loadBootstrap().then(() => startAutoSync());
 })();

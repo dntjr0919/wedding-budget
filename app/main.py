@@ -80,6 +80,48 @@ class PushUnsubscribeRequest(BaseModel):
     endpoint: str
 
 
+FIELD_LABELS = {
+    "category_id": "구분",
+    "schedule": "스케줄",
+    "name": "항목",
+    "vendor": "업체",
+    "budget": "예산(예상)",
+    "expected_budget": "예산(예상)",
+    "deposit": "예약금",
+    "interim": "중도금",
+    "interim_payment": "중도금",
+    "middle_payment": "중도금",
+    "balance": "최종잔금",
+    "final_payment": "최종잔금",
+    "groom_amount": "신랑",
+    "bride_amount": "신부",
+    "joint_amount": "공동",
+    "shared_amount": "공동",
+    "paid_amount": "실제 쓴금액",
+    "actual_spent": "실제 쓴금액",
+    "payment_method": "결제수단",
+    "status": "진행상황",
+    "memo": "자세히(메모)",
+    "sort_order": "정렬순서",
+    "updated_by": "수정자",
+    "updated_at": "수정일시",
+}
+
+AMOUNT_FIELDS = {
+    "budget", "deposit", "interim", "balance",
+    "groom_amount", "bride_amount", "joint_amount", "paid_amount",
+}
+
+
+def format_field_value(field: str, val) -> str:
+    if field in AMOUNT_FIELDS:
+        try:
+            return f"{int(val or 0):,}원"
+        except (TypeError, ValueError):
+            return str(val or 0)
+    return str(val) if val not in (None, "") else "없음"
+
+
 def send_push_to_others(sender_email: str, title: str, body: str, url: str = "/"):
     try:
         from pywebpush import webpush, WebPushException
@@ -191,6 +233,9 @@ def get_bootstrap(user: dict = Depends(get_current_user)):
         dict(r)
         for r in conn.execute("SELECT * FROM activity_logs ORDER BY id DESC LIMIT 40").fetchall()
     ]
+    latest_log_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM activity_logs").fetchone()[0]
+    latest_chat_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM chat_messages").fetchone()[0]
+    latest_item_ts = conn.execute("SELECT COALESCE(MAX(updated_at), '') FROM budget_items").fetchone()[0]
     conn.close()
 
     return {
@@ -203,6 +248,25 @@ def get_bootstrap(user: dict = Depends(get_current_user)):
         "unread_chat_count": unread_chat_count,
         "latest_chat_at": latest_chat_at,
         "recent_logs": recent_logs,
+        "sync_state": {
+            "latest_log_id": latest_log_id,
+            "latest_chat_id": latest_chat_id,
+            "latest_item_ts": latest_item_ts,
+        },
+    }
+
+
+@app.get("/api/sync-state")
+def get_sync_state(user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    latest_log_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM activity_logs").fetchone()[0]
+    latest_chat_id = conn.execute("SELECT COALESCE(MAX(id), 0) FROM chat_messages").fetchone()[0]
+    latest_item_ts = conn.execute("SELECT COALESCE(MAX(updated_at), '') FROM budget_items").fetchone()[0]
+    conn.close()
+    return {
+        "latest_log_id": latest_log_id,
+        "latest_chat_id": latest_chat_id,
+        "latest_item_ts": latest_item_ts,
     }
 
 
@@ -340,7 +404,7 @@ def create_item(category_id: int, req: CategoryCreate, background_tasks: Backgro
     conn.commit()
     conn.close()
     mark_dirty()
-    background_tasks.add_task(send_push_to_others, user["email"], "우리의 결혼 준비 가계부", summary, "/")
+    background_tasks.add_task(send_push_to_others, user["email"], "우리의 결혼 준비 가계부", summary, f"/?item_id={item_id}")
     return {"id": item_id, "updated_at": now}
 
 
@@ -368,7 +432,10 @@ def update_item(item_id: int, req: ItemUpdate, background_tasks: BackgroundTasks
     changed_fields = []
     for k, v in updates.items():
         if current.get(k) != v:
-            changed_fields.append(f"{k}: {current.get(k)} → {v}")
+            label = FIELD_LABELS.get(k, k)
+            old_str = format_field_value(k, current.get(k))
+            new_str = format_field_value(k, v)
+            changed_fields.append(f"{label}: {old_str} → {new_str}")
 
     now = utc_now()
     updates["updated_by"] = user["role"]
@@ -395,7 +462,7 @@ def update_item(item_id: int, req: ItemUpdate, background_tasks: BackgroundTasks
     conn.close()
     mark_dirty()
     if summary:
-        background_tasks.add_task(send_push_to_others, user["email"], "예산 항목 변경", summary, "/")
+        background_tasks.add_task(send_push_to_others, user["email"], "예산 항목 변경", summary, f"/?item_id={item_id}")
 
     updated_row["total_amount"] = updated_row["deposit"] + updated_row["interim"] + updated_row["balance"]
     updated_row["remaining_amount"] = updated_row["total_amount"] - updated_row["paid_amount"]
@@ -454,7 +521,7 @@ def add_comment(item_id: int, req: CommentCreate, background_tasks: BackgroundTa
     conn.commit()
     conn.close()
     mark_dirty()
-    background_tasks.add_task(send_push_to_others, user["email"], "새 항목 댓글", summary, "/")
+    background_tasks.add_task(send_push_to_others, user["email"], "새 항목 댓글", summary, f"/?item_id={item_id}&open=comments")
     return {"id": comment_id, "created_at": now}
 
 
@@ -490,7 +557,7 @@ def add_chat_message(req: CommentCreate, background_tasks: BackgroundTasks, user
     conn.close()
     mark_dirty()
     sender_name = user.get("name") or user["email"]
-    background_tasks.add_task(send_push_to_others, user["email"], f"{sender_name}님의 채팅", content[:60], "/")
+    background_tasks.add_task(send_push_to_others, user["email"], f"{sender_name}님의 채팅", content[:60], "/?chat=1")
     return {"id": msg_id, "created_at": now}
 
 

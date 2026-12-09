@@ -3,8 +3,8 @@
   "short_name": "결혼가계부",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#FAF9F6",
-  "theme_color": "#5B7B6A",
+  "background_color": "#FFF9FA",
+  "theme_color": "#FFF9FA",
   "icons": [
     {
       "src": "/icon-512.png",
