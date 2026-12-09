@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>우리의 결혼 준비 가계부</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+  <link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Pretendard', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+          },
+          colors: {
+            ivory: '#FAF9F6',
+            card: '#FFFFFF',
+            subtle: '#F5F3EE',
+            container: '#EFECE5',
+            line: '#E8E5DF',
+            ink: '#1F2937',
+            muted: '#5E5F5D',
+            sage: {
+              DEFAULT: '#5B7B6A',
+              dark: '#476354',
+              light: '#E8F0EB',
+              ink: '#173628',
+            },
+            gold: {
+              DEFAULT: '#C59B6D',
+              light: '#F7EFE4',
+              ink: '#462A06',
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    body {
+      background-color: #FAF9F6;
+      color: #1F2937;
+      font-feature-settings: "tnum";
+      font-variant-numeric: tabular-nums;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    /* 롱프레스 시 텍스트 선택 방지 */
+    .long-press-target {
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: pan-y;
+    }
+    .long-press-target.pressing {
+      background-color: #F7EFE4 !important;
+      transition: background-color 0.8s ease;
+    }
+    /* 인라인 입력 스타일 */
+    .cell-input {
+      width: 100%;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 4px 6px;
+      transition: all 0.15s;
+    }
+    .cell-input:hover {
+      border-color: #E8E5DF;
+      background: #FAF9F6;
+    }
+    .cell-input:focus {
+      outline: none;
+      border-color: #5B7B6A;
+      background: #FFFFFF;
+      box-shadow: 0 0 0 2px rgba(91, 123, 106, 0.15);
+    }
+    /* 스크롤바 정돈 */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #D6D2C9;
+      border-radius: 9999px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- ==================== 1. 로그인 화면 (비로그인 시 노출) ==================== -->
+  <div id="login-view" class="hidden fixed inset-0 z-50 bg-ivory flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-card border border-line rounded-2xl p-8 shadow-sm text-center">
+      <div class="w-12 h-12 rounded-2xl bg-sage-light text-sage-ink flex items-center justify-center mx-auto mb-4">
+        <i data-lucide="heart" class="w-6 h-6"></i>
+      </div>
+      <h1 class="text-2xl font-bold tracking-tight text-ink">우리의 결혼 준비 가계부</h1>
+      <p class="text-sm text-muted mt-2 leading-relaxed">
+        초대된 신랑·신부 전용 공간입니다.<br />
+        Google 계정으로 로그인하여 예산과 일정을 함께 관리하세요.
+      </p>
+
+      <div id="login-error-banner" class="hidden mt-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 text-left">
+        등록되지 않은 Google 계정입니다. 호스트에게 먼저 초대를 요청해 주세요.
+      </div>
+
+      <div class="mt-7 space-y-3">
+        <a href="/auth/login?mode=member"
+           class="w-full flex items-center justify-center gap-2.5 bg-sage hover:bg-sage-dark text-white font-semibold py-3 px-4 rounded-xl transition shadow-sm">
+          <i data-lucide="log-in" class="w-4 h-4"></i>
+          <span>Google 계정으로 시작하기</span>
+        </a>
+        <a href="/auth/login?mode=host"
+           class="w-full flex items-center justify-center gap-2 bg-subtle hover:bg-container text-ink text-xs font-medium py-2.5 px-4 rounded-xl border border-line transition">
+          <i data-lucide="hard-drive" class="w-3.5 h-3.5 text-sage"></i>
+          <span>호스트 로그인 (Google Drive 자동 백업 연결)</span>
+        </a>
+      </div>
+      <p class="text-[11px] text-muted mt-5">
+        * 항목을 1초 이상 꾹 누르면 바로 댓글을 남길 수 있습니다.
+      </p>
+    </div>
+  </div>
+
+  <!-- ==================== 2. 메인 앱 화면 ==================== -->
+  <div id="app-view" class="hidden flex-1 flex flex-col">
+
+    <!-- 상단 헤더 -->
+    <header class="sticky top-0 z-30 bg-card/95 backdrop-blur border-b border-line">
+      <div class="max-w-[1440px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-3 min-w-0">
+          <h1 class="text-base sm:text-lg font-bold tracking-tight truncate">우리의 결혼 준비 가계부</h1>
+          <button id="btn-dday" type="button"
+                  class="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-gold-light text-gold-ink border border-gold/30 hover:opacity-90 transition">
+            <i data-lucide="calendar-heart" class="w-3.5 h-3.5"></i>
+            <span id="dday-text">D-Day 설정</span>
+          </button>
+        </div>
+
+        <div class="flex items-center gap-1.5 sm:gap-2">
+          <!-- 현재 접속 역할 배지 -->
+          <span id="me-badge" class="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-subtle text-xs font-medium text-muted border border-line"></span>
+
+          <!-- 알림 버튼 (상대방 수정/댓글 내역) -->
+          <button id="btn-notifications" type="button" title="변경 내역 및 알림"
+                  class="relative inline-flex items-center justify-center w-9 h-9 rounded-xl border border-line bg-card hover:bg-subtle transition">
+            <i data-lucide="bell" class="w-4 h-4 text-ink"></i>
+            <span id="unread-badge" class="hidden absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">0</span>
+          </button>
+
+          <!-- 멤버 초대 & Drive 백업 관리 -->
+          <button id="btn-manage" type="button" title="멤버 초대 및 백업 설정"
+                  class="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-line bg-card hover:bg-subtle text-xs font-medium transition">
+            <i data-lucide="users" class="w-4 h-4 text-sage"></i>
+            <span class="hidden sm:inline">초대·백업</span>
+          </button>
+
+          <!-- 엑셀 내보내기 -->
+          <a href="/api/export/excel" title="결혼예산표.xlsx 다운로드"
+             class="inline-flex items-center gap-1.5 px-3 h-9 rounded-xl border border-line bg-card hover:bg-subtle text-xs font-medium transition">
+            <i data-lucide="file-spreadsheet" class="w-4 h-4 text-sage"></i>
+            <span class="hidden sm:inline">엑셀</span>
+          </a>
+
+          <!-- 카테고리 추가 -->
+          <button id="btn-add-category" type="button"
+                  class="inline-flex items-center gap-1 px-3 h-9 rounded-xl bg-sage hover:bg-sage-dark text-white text-xs font-semibold transition shadow-sm">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span>카테고리</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6 space-y-6 flex-1">
+
+      <!-- KPI 요약 카드 4개 -->
+      <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <!-- 카드 1: 총 예산 vs 총금액 -->
+        <div class="bg-card border border-line rounded-2xl p-5">
+          <div class="flex items-center justify-between text-xs text-muted font-medium">
+            <span>확정 총금액 / 예상 예산</span>
+            <i data-lucide="wallet" class="w-4 h-4 text-sage"></i>
+          </div>
+          <div id="kpi-total" class="text-2xl font-bold mt-2 tabular-nums">₩0</div>
+          <div id="kpi-budget-sub" class="text-xs text-muted mt-1.5 tabular-nums">예산 ₩0 · 목표 ₩0</div>
+        </div>
+
+        <!-- 카드 2: 실제 지출 & 지출 예정 -->
+        <div class="bg-card border border-line rounded-2xl p-5">
+          <div class="flex items-center justify-between text-xs text-muted font-medium">
+            <span>실제 쓴금액 / 지출 예정액</span>
+            <i data-lucide="credit-card" class="w-4 h-4 text-sage"></i>
+          </div>
+          <div class="flex items-baseline justify-between mt-2">
+            <span id="kpi-paid" class="text-2xl font-bold text-sage-ink tabular-nums">₩0</span>
+            <span id="kpi-paid-pct" class="text-xs font-semibold text-sage">0%</span>
+          </div>
+          <div class="w-full h-1.5 bg-subtle rounded-full overflow-hidden mt-2">
+            <div id="kpi-paid-bar" class="h-full bg-sage rounded-full transition-all" style="width: 0%"></div>
+          </div>
+          <div id="kpi-remaining" class="text-xs text-muted mt-1.5 tabular-nums">지출 예정 ₩0</div>
+        </div>
+
+        <!-- 카드 3: 신랑 / 신부 / 공동 분담 -->
+        <div class="bg-card border border-line rounded-2xl p-5">
+          <div class="flex items-center justify-between text-xs text-muted font-medium">
+            <span>분담 현황</span>
+            <i data-lucide="pie-chart" class="w-4 h-4 text-gold"></i>
+          </div>
+          <div class="mt-2.5 space-y-1.5 text-xs">
+            <div class="flex justify-between">
+              <span id="lbl-split-groom" class="text-muted">신랑</span>
+              <span id="kpi-groom" class="font-semibold tabular-nums">₩0</span>
+            </div>
+            <div class="flex justify-between">
+              <span id="lbl-split-bride" class="text-muted">신부</span>
+              <span id="kpi-bride" class="font-semibold tabular-nums">₩0</span>
+            </div>
+            <div class="flex justify-between border-t border-line pt-1">
+              <span class="text-muted">공동</span>
+              <span id="kpi-joint" class="font-semibold text-sage-ink tabular-nums">₩0</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 카드 4: 진행 상황 요약 -->
+        <div class="bg-card border border-line rounded-2xl p-5">
+          <div class="flex items-center justify-between text-xs text-muted font-medium">
+            <span>진행 상태 요약</span>
+            <i data-lucide="check-circle-2" class="w-4 h-4 text-sage"></i>
+          </div>
+          <div id="kpi-status-grid" class="grid grid-cols-2 gap-2 mt-3 text-xs">
+            <!-- JS 렌더링 -->
+          </div>
+        </div>
+      </section>
+
+      <!-- 필터 및 보기 전환 바 -->
+      <section class="bg-card border border-line rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+          <div class="relative flex-1 min-w-[180px] max-w-xs">
+            <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input id="filter-search" type="text" placeholder="항목, 업체, 메모 검색..."
+                   class="w-full pl-9 pr-3 py-1.5 text-xs bg-ivory border border-line rounded-xl focus:outline-none focus:border-sage" />
+          </div>
+          <select id="filter-category" class="text-xs bg-ivory border border-line rounded-xl px-3 py-1.5 focus:outline-none focus:border-sage">
+            <option value="">전체 카테고리</option>
+          </select>
+          <select id="filter-status" class="text-xs bg-ivory border border-line rounded-xl px-3 py-1.5 focus:outline-none focus:border-sage">
+            <option value="">전체 진행상황</option>
+            <option value="미정">미정</option>
+            <option value="상담중">상담중</option>
+            <option value="예약완료">예약완료</option>
+            <option value="완납">완납</option>
+          </select>
+          <label class="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer px-2">
+            <input id="filter-unread" type="checkbox" class="rounded accent-sage" />
+            <span>상대방 수정만 보기</span>
+          </label>
+        </div>
+
+        <div class="flex items-center gap-1.5 bg-subtle p-1 rounded-xl border border-line">
+          <button id="view-category" type="button" class="px-3 py-1 rounded-lg text-xs font-semibold bg-card text-ink shadow-sm">
+            카테고리별
+          </button>
+          <button id="view-schedule" type="button" class="px-3 py-1 rounded-lg text-xs font-medium text-muted hover:text-ink">
+            일정순
+          </button>
+        </div>
+      </section>
+
+      <!-- 메인 예산 목록 영역 -->
+      <section id="budget-container" class="space-y-4 pb-16">
+        <!-- JS에서 아코디언 테이블(데스크톱) 및 카드 리스트(모바일) 렌더링 -->
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ==================== 3. 상세 편집 슬라이드 드로어 ==================== -->
+  <div id="drawer-backdrop" class="hidden fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]"></div>
+  <aside id="detail-drawer" class="hidden fixed top-0 right-0 z-50 w-full max-w-md h-full bg-card border-l border-line shadow-2xl flex flex-col">
+    <div class="px-5 py-4 border-b border-line flex items-center justify-between bg-subtle/50">
+      <div>
+        <span id="drawer-cat-label" class="text-[11px] font-semibold text-sage">카테고리</span>
+        <h2 id="drawer-title" class="text-base font-bold text-ink">항목 상세 편집</h2>
+      </div>
+      <button id="drawer-close" type="button" class="p-1.5 rounded-lg hover:bg-container text-muted">
+        <i data-lucide="x" class="w-5 h-5"></i>
+      </button>
+    </div>
+
+    <form id="drawer-form" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+      <input type="hidden" id="d-id" />
+      <input type="hidden" id="d-updated-at" />
+
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-muted font-medium mb-1">항목명</label>
+          <input id="d-name" type="text" required class="w-full px-3 py-2 rounded-xl border border-line bg-ivory focus:bg-card focus:border-sage outline-none" />
+        </div>
+        <div>
+          <label class="block text-muted font-medium mb-1">업체명</label>
+          <input id="d-vendor" type="text" placeholder="미입력" class="w-full px-3 py-2 rounded-xl border border-line bg-ivory focus:bg-card focus:border-sage outline-none" />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-muted font-medium mb-1">스케줄(일정)</label>
+          <input id="d-schedule" type="date" class="w-full px-3 py-2 rounded-xl border border-line bg-ivory focus:bg-card focus:border-sage outline-none" />
+        </div>
+        <div>
+          <label class="block text-muted font-medium mb-1">진행상황</label>
+          <select id="d-status" class="w-full px-3 py-2 rounded-xl border border-line bg-ivory focus:bg-card focus:border-sage outline-none">
+            <option value="미정">미정</option>
+            <option value="상담중">상담중</option>
+            <option value="예약완료">예약완료</option>
+            <option value="완납">완납</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 금액 상세 -->
+      <div class="p-3.5 rounded-xl bg-subtle/70 border border-line space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-ink">계약 금액 구성</span>
+          <span class="font-bold text-sage-ink">총금액: <span id="d-total-calc">₩0</span></span>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-muted mb-1">예산(예상)</label>
+            <input id="d-budget" type="number" step="1000" class="w-full px-2.5 py-1.5 rounded-lg border border-line bg-card text-right tabular-nums" />
+          </div>
+          <div>
+            <label class="block text-muted mb-1">예약금</label>
+            <input id="d-deposit" type="number" step="1000" class="w-full px-2.5 py-1.5 rounded-lg border border-line bg-card text-right tabular-nums" />
+          </div>
+          <div>
+            <label class="block text-muted mb-1">중도금</label>
+            <input id="d-interim" type="number" step="1000" class="w-full px-2.5 py-1.5 rounded-lg border border-line bg-card text-right tabular-nums" />
+          </div>
+          <div>
+            <label class="block text-muted mb-1">최종잔금</label>
+            <input id="d-balance" type="number" step="1000" class="w-full px-2.5 py-1.5 rounded-lg border border-line bg-card text-right tabular-nums" />
+          </div>
+        </div>
+      </div>
+
+      <!-- 분담 내역 -->
+      <div class="p-3.5 rounded-xl bg-subtle/70 border border-line space-y-3">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-ink">분담 내역</span>
+          <button id="btn-split-half" type="button" class="text-[11px] font-semibold text-sage hover:underline">
+            총금액 50:50 자동 분담
+          </button>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label id="d-lbl-groom" class="block text-muted mb-1">신랑</label>
+            <input id="d-groom" type="number" step="1000" class="w-full px-2 py-1.5 rounded-lg border border-line bg-card text-right tabular-nums" />
+          </div>
+          <div>
+            <label id="d-lbl-bride" class="block text-muted mb-1">신부</label>
+            <input id="d-bride" type="number" step="1000" class="w-full px-2 py-1.5 rounded-lg border border-line bg-card text-right tabular-nums" />
+          </div>
+          <div>
+            <label class="block text-muted mb-1">공동</label>
+            <input id="d-joint" type="number" step="1000" class="w-full px-2 py-1.5 rounded-lg border border-line bg-card text-right tabular-nums" />
+          </div>
+        </div>
+      </div>
+
+      <!-- 실제 지출 & 결제 수단 -->
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-muted font-medium mb-1">실제 쓴금액</label>
+          <input id="d-paid" type="number" step="1000" class="w-full px-3 py-2 rounded-xl border border-line bg-ivory focus:bg-card focus:border-sage outline-none text-right tabular-nums" />
+        </div>
+        <div>
+          <label class="block text-muted font-medium mb-1">결제 수단</label>
+          <select id="d-method" class="w-full px-3 py-2 rounded-xl border border-line bg-ivory focus:bg-card focus:border-sage outline-none">
+            <option value="미정">미정</option>
+            <option value="신용카드">신용카드</option>
+            <option value="체크카드">체크카드</option>
+            <option value="계좌이체">계좌이체</option>
+            <option value="현금">현금</option>
+          </select>
+        </div>
+      </div>
+
+      <div>
+        <label class="block text-muted font-medium mb-1">자세히 (계약 조건 · 특이사항 메모)</label>
+        <textarea id="d-memo" rows="3" placeholder="예: 원본 파일 포함 여부, 당일 페이백 조건 등"
+                  class="w-full px-3 py-2 rounded-xl border border-line bg-ivory focus:bg-card focus:border-sage outline-none"></textarea>
+      </div>
+    </form>
+
+    <div class="px-5 py-3.5 border-t border-line bg-subtle/50 flex items-center justify-between gap-2">
+      <button id="drawer-delete" type="button" class="px-3 py-2 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50 transition">
+        항목 삭제
+      </button>
+      <div class="flex items-center gap-2">
+        <button id="drawer-open-comments" type="button" class="px-3.5 py-2 rounded-xl border border-line bg-card text-xs font-semibold hover:bg-subtle transition">
+          댓글 보기
+        </button>
+        <button id="drawer-save" type="button" class="px-5 py-2 rounded-xl bg-sage hover:bg-sage-dark text-white text-xs font-semibold transition">
+          저장하기
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 4. 알림 / 변경 내역 드로어 ==================== -->
+  <aside id="notif-drawer" class="hidden fixed top-0 right-0 z-50 w-full max-w-md h-full bg-card border-l border-line shadow-2xl flex flex-col">
+    <div class="px-5 py-4 border-b border-line flex items-center justify-between bg-subtle/50">
+      <div>
+        <h2 class="text-base font-bold">변경 내역 및 알림</h2>
+        <p class="text-[11px] text-muted">상대방이 수정한 항목은 빨간 점으로 표시됩니다.</p>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button id="btn-read-all" type="button" class="px-2.5 py-1.5 rounded-lg bg-sage-light text-sage-ink text-xs font-semibold hover:opacity-90">
+          모두 읽음
+        </button>
+        <button id="notif-close" type="button" class="p-1.5 rounded-lg hover:bg-container text-muted">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+    </div>
+    <div id="notif-list" class="flex-1 overflow-y-auto divide-y divide-line p-2">
+      <!-- JS 렌더링 -->
+    </div>
+  </aside>
+
+  <!-- ==================== 5. 항목별 댓글 / 채팅 모달 (롱프레스 1초 호출) ==================== -->
+  <div id="comment-modal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="w-full max-w-md bg-card rounded-t-2xl sm:rounded-2xl border border-line shadow-xl flex flex-col max-h-[82vh]">
+      <div class="px-5 py-3.5 border-b border-line flex items-center justify-between">
+        <div>
+          <span class="text-[11px] font-semibold text-gold-ink bg-gold-light px-2 py-0.5 rounded">항목 메모·채팅</span>
+          <h3 id="comment-item-title" class="text-sm font-bold mt-1">항목명</h3>
+        </div>
+        <button id="comment-close" type="button" class="p-1.5 rounded-lg hover:bg-subtle text-muted">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="comment-list" class="flex-1 overflow-y-auto p-4 space-y-3 bg-ivory/60 min-h-[220px]">
+        <!-- 댓글 스레드 -->
+      </div>
+      <form id="comment-form" class="p-3 border-t border-line bg-card flex items-center gap-2">
+        <input id="comment-input" type="text" placeholder="의견이나 확인사항을 남겨보세요..." required
+               class="flex-1 px-3.5 py-2 text-xs rounded-xl bg-ivory border border-line focus:bg-card focus:border-sage outline-none" />
+        <button type="submit" class="px-4 py-2 rounded-xl bg-sage hover:bg-sage-dark text-white text-xs font-semibold">
+          전송
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 6. 예식일/목표예산 설정 모달 ==================== -->
+  <div id="settings-modal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-card rounded-2xl border border-line p-6 shadow-xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold">예식일 및 기본 설정</h3>
+        <button type="button" onclick="closeModal('settings-modal')" class="text-muted hover:text-ink">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <form id="settings-form" class="space-y-3 text-xs">
+        <div>
+          <label class="block text-muted font-medium mb-1">예식일 (Wedding Date)</label>
+          <input id="s-date" type="date" required class="w-full px-3 py-2 rounded-xl border border-line bg-ivory" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-muted font-medium mb-1">신랑측 표기</label>
+            <input id="s-groom-label" type="text" required class="w-full px-3 py-2 rounded-xl border border-line bg-ivory" />
+          </div>
+          <div>
+            <label class="block text-muted font-medium mb-1">신부측 표기</label>
+            <input id="s-bride-label" type="text" required class="w-full px-3 py-2 rounded-xl border border-line bg-ivory" />
+          </div>
+        </div>
+        <div>
+          <label class="block text-muted font-medium mb-1">목표 총 예산 (원)</label>
+          <input id="s-target-budget" type="number" step="10000" class="w-full px-3 py-2 rounded-xl border border-line bg-ivory text-right tabular-nums" />
+        </div>
+        <div class="pt-2 flex justify-end gap-2">
+          <button type="button" onclick="closeModal('settings-modal')" class="px-4 py-2 rounded-xl border border-line text-muted">취소</button>
+          <button type="submit" class="px-4 py-2 rounded-xl bg-sage text-white font-semibold">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== 7. 멤버 초대 및 호스트 Drive 백업 모달 ==================== -->
+  <div id="manage-modal" class="hidden fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-card rounded-2xl border border-line p-6 shadow-xl space-y-5 text-xs">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold">멤버 관리 및 Drive 자동 백업</h3>
+        <button type="button" onclick="closeModal('manage-modal')" class="text-muted hover:text-ink">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- 현재 참여 멤버 -->
+      <div class="space-y-2">
+        <div class="font-semibold text-ink">참여 중인 멤버</div>
+        <div id="member-list" class="space-y-1.5"></div>
+      </div>
+
+      <!-- 호스트 전용 파트너 초대 폼 -->
+      <form id="invite-form" class="hidden p-3.5 rounded-xl bg-subtle border border-line space-y-2.5">
+        <div class="font-semibold text-ink">파트너 Google 계정 초대 (호스트 전용)</div>
+        <div class="flex gap-2">
+          <input id="inv-email" type="email" placeholder="partner@gmail.com" required
+                 class="flex-1 px-3 py-2 rounded-xl border border-line bg-card outline-none focus:border-sage" />
+          <select id="inv-role" class="px-2.5 py-2 rounded-xl border border-line bg-card">
+            <option value="bride">신부</option>
+            <option value="groom">신랑</option>
+          </select>
+          <button type="submit" class="px-3.5 py-2 rounded-xl bg-sage text-white font-semibold shrink-0">초대</button>
+        </div>
+      </form>
+
+      <!-- Google Drive 백업 상태 -->
+      <div class="p-3.5 rounded-xl bg-ivory border border-line space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-ink">호스트 Google Drive 자동 백업</span>
+          <span id="backup-status-badge" class="px-2 py-0.5 rounded-full text-[11px] font-semibold">확인중</span>
+        </div>
+        <p id="backup-last-time" class="text-[11px] text-muted">변경 발생 시 5분 후 자동 업로드 + 매일 새벽 4시 스냅샷</p>
+        <div class="flex items-center gap-2 pt-1">
+          <button id="btn-backup-now" type="button" class="px-3 py-1.5 rounded-lg bg-card border border-line hover:bg-subtle font-medium">
+            지금 즉시 백업
+          </button>
+          <a id="btn-reconnect-drive" href="/auth/login?mode=host" class="hidden px-3 py-1.5 rounded-lg bg-sage-light text-sage-ink font-semibold">
+            Drive 권한 다시 연결
+          </a>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between pt-1 border-t border-line">
+        <form action="/auth/logout" method="post">
+          <button type="submit" class="text-muted hover:text-red-600 underline">로그아웃</button>
+        </form>
+        <button type="button" onclick="closeModal('manage-modal')" class="px-4 py-2 rounded-xl bg-subtle font-semibold">닫기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 토스트 알림 -->
+  <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl bg-ink text-white text-xs font-medium shadow-lg transition"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
