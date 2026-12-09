@@ -1,12 +1,13 @@
 {
+  "version": 2,
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://168.110.62.66/api/:path*"
+      "destination": "http://168.110.62.66/api/:path*"
     },
     {
       "source": "/auth/:path*",
-      "destination": "https://168.110.62.66/auth/:path*"
+      "destination": "http://168.110.62.66/auth/:path*"
     },
     {
       "source": "/(.*)",
