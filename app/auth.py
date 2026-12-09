@@ -124,9 +124,9 @@ async def google_callback(request: Request, code: str, state: str = "member"):
     return resp
 
 
-@router.post("/logout")
+@router.api_route("/logout", methods=["GET", "POST"])
 def logout():
-    resp = RedirectResponse("/")
+    resp = RedirectResponse(url="/", status_code=302)
     resp.delete_cookie(COOKIE_NAME)
     return resp
 
